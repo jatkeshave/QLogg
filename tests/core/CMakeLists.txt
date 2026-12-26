@@ -7,6 +7,8 @@ set(_qlogg_core_test_names
     tst_search_pcre2_and_croaring
     tst_file_watch_rotation
     tst_stdin_spooler
+    tst_encoding_detector
+    tst_vectorscan_parity
 )
 
 foreach(test_name IN LISTS _qlogg_core_test_names)

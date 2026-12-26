@@ -4,6 +4,7 @@
 #include "qlogg/core/SearchCoordinator.h"
 
 #include "qlogg/core/Pcre2SearchBackend.h"
+#include "qlogg/core/VectorscanSearchBackend.h"
 
 #include <algorithm>
 #include <array>
@@ -421,8 +422,11 @@ Result<MatchSetBuilder::SliceResult> SearchCoordinator::scanSlice(
 
     Result<> scanRes;
     if (utf8Validated) {
-        if (const auto* pcre2 = dynamic_cast<const Pcre2SearchBackend*>(&backend);
-            pcre2 != nullptr) {
+        if (const auto* vs = dynamic_cast<const VectorscanSearchBackend*>(&backend);
+            vs != nullptr) {
+            scanRes = vs->scanValidatedUtf8Block(scanView, slice.startLine, lineStarts, sink);
+        } else if (const auto* pcre2 = dynamic_cast<const Pcre2SearchBackend*>(&backend);
+                   pcre2 != nullptr) {
             scanRes = pcre2->scanValidatedUtf8Block(scanView, slice.startLine, lineStarts, sink);
         } else {
             scanRes = backend.scanBlock(scanView, slice.startLine, lineStarts, sink);
@@ -446,7 +450,13 @@ Result<MatchSetBuilder::SliceResult> SearchCoordinator::scanOversizedCheckpointS
     result.startLine = slice.startLine;
     result.endLine = slice.endLine;
 
-    const auto* pcre2 = dynamic_cast<const Pcre2SearchBackend*>(&backend);
+    const Pcre2SearchBackend* pcre2 = dynamic_cast<const Pcre2SearchBackend*>(&backend);
+    if (pcre2 == nullptr) {
+        if (const auto* vs = dynamic_cast<const VectorscanSearchBackend*>(&backend);
+            vs != nullptr) {
+            pcre2 = &vs->pcre2Backend();
+        }
+    }
 
     auto sink = [&result](LineNumber line, MatchOutcome outcome) {
         if (outcome == MatchOutcome::Matched) {
@@ -637,7 +647,7 @@ Result<MatchSetBuilder::SliceResult> SearchCoordinator::scanOversizedCheckpointS
 
 Result<CompiledSearchPlan> SearchCoordinator::startSearch(const DocumentSnapshot& snapshot,
                                                           const SearchQuery& query,
-                                                          LineEndingMode /*lineEnding*/,
+                                                          LineEndingMode lineEnding,
                                                           ProgressFn onProgress,
                                                           std::stop_token stopToken) {
     std::scoped_lock scanLock(scanMutex_);
@@ -652,8 +662,24 @@ Result<CompiledSearchPlan> SearchCoordinator::startSearch(const DocumentSnapshot
                                    [&runCancelSource]() { runCancelSource.request_stop(); });
     const std::stop_token effectiveStop = runCancelSource.get_token();
 
-    auto backend = std::make_shared<Pcre2SearchBackend>();
-    Result<CompiledSearchPlan> compileRes = backend->compile(query);
+    std::shared_ptr<ISearchBackend> backend;
+    Result<CompiledSearchPlan> compileRes;
+#if defined(QLOGG_HAS_VECTORSCAN) && QLOGG_HAS_VECTORSCAN
+    if (query.preferVectorscan) {
+        auto vsBackend = std::make_shared<VectorscanSearchBackend>();
+        compileRes = vsBackend->compile(query, lineEnding);
+        backend = std::move(vsBackend);
+    } else {
+        auto pcre2Backend = std::make_shared<Pcre2SearchBackend>();
+        compileRes = pcre2Backend->compile(query);
+        backend = std::move(pcre2Backend);
+    }
+#else
+    (void)lineEnding;
+    auto pcre2Backend = std::make_shared<Pcre2SearchBackend>();
+    compileRes = pcre2Backend->compile(query);
+    backend = std::move(pcre2Backend);
+#endif
     if (!isOk(compileRes)) {
         return getError(compileRes);
     }
