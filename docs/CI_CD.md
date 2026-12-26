@@ -84,6 +84,12 @@ flowchart LR
 | `ci-gate` | `CI Gate` | `if: always()` aggregator across `changes`, `lint`, `static-analysis`, `build-qt68`, and `build-flatpak-kde611`; requires `changes` and `lint` to be `success`, and `static-analysis`, `build-qt68`, and `build-flatpak-kde611` to be `success` or `skipped` |
 | `analyze` (`codeql.yml`) | `Analyze (c-cpp)` | Builds `ci-release` (`Vectorscan=OFF`, tests/benchmarks off) under CodeQL Action v4 (`build-mode: manual`) with `security-extended,security-and-quality` |
 
+> [!NOTE]
+> `flatpak-builder-lint repo` currently excludes only the two pre-Flathub
+> (`v0.2.0`) screenshot checks (`metainfo-missing-screenshots` and
+> `appstream-screenshots-not-mirrored-in-ostree`) while gating on all other
+> repository lint errors.
+
 ### Branch and tag protection
 
 `scripts/setup-github-project.sh` configures two GitHub repository rulesets:

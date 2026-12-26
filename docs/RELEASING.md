@@ -142,6 +142,12 @@ Each release attaches five files plus GitHub SLSA Build Provenance Attestations:
 | `QLogg-<ver>-aarch64.flatpak` | `aarch64` | `org.kde.Platform//6.11` | `flatpak-builder-lint repo`, user install, offscreen `--diagnostics`, two-invocation `qlogg.sock` IPC check |
 | `SHA256SUMS` | All | Plaintext SHA-256 manifest | Verified with `sha256sum -c SHA256SUMS` before upload |
 
+> [!NOTE]
+> `flatpak-builder-lint repo` currently excludes only the two pre-Flathub
+> (`v0.2.0`) screenshot checks (`metainfo-missing-screenshots` and
+> `appstream-screenshots-not-mirrored-in-ostree`) while gating on all other
+> repository lint errors.
+
 ### Verifying downloaded artifacts
 
 Verify checksums with `sha256sum`:
