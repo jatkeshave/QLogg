@@ -1,0 +1,143 @@
+# SPDX-FileCopyrightText: 2026 Keshav Jat
+# SPDX-License-Identifier: Apache-2.0
+
+name: Setup Toolchain Image
+description: >-
+  Pull a prebuilt QLogg toolchain image from GHCR and tag it locally, or fall
+  back to building it with Docker Buildx and GitHub Actions cache when the pull
+  fails or force-build is set.
+
+inputs:
+  distro:
+    description: Target toolchain image name (ubuntu2204, ubuntu2404, or static-analysis).
+    required: true
+  arch:
+    description: Target CPU architecture (x86_64 or aarch64).
+    required: true
+  dockerfile:
+    description: Dockerfile path to use when falling back to a local build.
+    required: false
+    default: packaging/appimage/Dockerfile.ubuntu2204
+  force-build:
+    description: Set to 'true' to bypass GHCR pull and rebuild locally.
+    required: false
+    default: 'false'
+
+outputs:
+  image:
+    description: Local Docker image tag ready for docker run.
+    value: qlogg-${{ inputs.distro }}:${{ inputs.arch }}
+  source:
+    description: Origin of the local image (ghcr or build).
+    value: ${{ steps.pull.outputs.pulled == 'true' && 'ghcr' || 'build' }}
+
+runs:
+  using: composite
+  steps:
+    - name: Pull prebuilt toolchain image from GHCR
+      id: pull
+      shell: bash
+      env:
+        DISTRO: ${{ inputs.distro }}
+        ARCH: ${{ inputs.arch }}
+        FORCE_BUILD: ${{ inputs.force-build }}
+      run: |
+        set -euo pipefail
+        case "${DISTRO}" in
+          ubuntu2204|ubuntu2404|static-analysis) ;;
+          *) echo "ERROR: unsupported distro '${DISTRO}'" >&2; exit 1 ;;
+        esac
+        case "${ARCH}" in
+          x86_64|aarch64) ;;
+          *) echo "ERROR: unsupported arch '${ARCH}'" >&2; exit 1 ;;
+        esac
+
+        local_tag="qlogg-${DISTRO}:${ARCH}"
+        remote_tag="ghcr.io/jatkeshave/qlogg-${DISTRO}:${ARCH}"
+
+        if [ "${FORCE_BUILD}" = "true" ]; then
+          echo "force-build=true; skipping GHCR pull for ${remote_tag}."
+          echo "pulled=false" >> "${GITHUB_OUTPUT}"
+          exit 0
+        fi
+
+        if docker pull "${remote_tag}"; then
+          docker tag "${remote_tag}" "${local_tag}"
+          echo "Pulled ${remote_tag} and tagged as ${local_tag}."
+          echo "pulled=true" >> "${GITHUB_OUTPUT}"
+        else
+          echo "GHCR pull failed for ${remote_tag}; falling back to local build."
+          echo "pulled=false" >> "${GITHUB_OUTPUT}"
+        fi
+
+    - name: Ensure base ubuntu2204 image exists for static-analysis fallback
+      id: pull-base
+      if: steps.pull.outputs.pulled != 'true' && inputs.distro == 'static-analysis'
+      shell: bash
+      env:
+        FORCE_BUILD: ${{ inputs.force-build }}
+      run: |
+        set -euo pipefail
+        local_base="qlogg-ubuntu2204:x86_64"
+        remote_base="ghcr.io/jatkeshave/qlogg-ubuntu2204:x86_64"
+
+        if [ "${FORCE_BUILD}" != "true" ] && docker pull "${remote_base}"; then
+          docker tag "${remote_base}" "${local_base}"
+          echo "base-ready=true" >> "${GITHUB_OUTPUT}"
+        else
+          echo "Base image not pulled from GHCR; will build ${local_base} locally."
+          echo "base-ready=false" >> "${GITHUB_OUTPUT}"
+        fi
+
+    - name: Set up Docker Buildx (fallback)
+      if: steps.pull.outputs.pulled != 'true' && (inputs.distro != 'static-analysis' || steps.pull-base.outputs.base-ready != 'true')
+      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+    - name: Build base ubuntu2204 toolchain image (fallback for static-analysis)
+      if: steps.pull.outputs.pulled != 'true' && inputs.distro == 'static-analysis' && steps.pull-base.outputs.base-ready != 'true'
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      env:
+        DOCKER_BUILD_RECORD_UPLOAD: 'false'
+        DOCKER_BUILD_SUMMARY: 'false'
+      with:
+        context: packaging/appimage
+        file: packaging/appimage/Dockerfile.ubuntu2204
+        tags: qlogg-ubuntu2204:x86_64
+        load: true
+        provenance: false
+        sbom: false
+        cache-from: type=gha,scope=ubuntu2204-x86_64
+        cache-to: type=gha,mode=max,scope=ubuntu2204-x86_64
+
+    - name: Build toolchain image (fallback)
+      if: steps.pull.outputs.pulled != 'true' && inputs.distro != 'static-analysis'
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      env:
+        DOCKER_BUILD_RECORD_UPLOAD: 'false'
+        DOCKER_BUILD_SUMMARY: 'false'
+      with:
+        context: packaging/appimage
+        file: ${{ inputs.dockerfile }}
+        tags: qlogg-${{ inputs.distro }}:${{ inputs.arch }}
+        load: true
+        provenance: false
+        sbom: false
+        cache-from: type=gha,scope=${{ inputs.distro }}-${{ inputs.arch }}
+        cache-to: type=gha,mode=max,scope=${{ inputs.distro }}-${{ inputs.arch }}
+
+    - name: Build static-analysis toolchain image (fallback)
+      if: steps.pull.outputs.pulled != 'true' && inputs.distro == 'static-analysis'
+      shell: bash
+      env:
+        DOCKERFILE: ${{ inputs.dockerfile }}
+        DISTRO: ${{ inputs.distro }}
+        ARCH: ${{ inputs.arch }}
+      run: |
+        set -euo pipefail
+        docker buildx build \
+          --builder default \
+          --load \
+          --build-arg BASE_IMAGE=qlogg-ubuntu2204:x86_64 \
+          -t "qlogg-${DISTRO}:${ARCH}" \
+          -f "${DOCKERFILE}" \
+          packaging/appimage

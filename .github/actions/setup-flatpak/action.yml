@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: 2026 Keshav Jat
+# SPDX-License-Identifier: Apache-2.0
+
+name: Setup Flatpak
+description: >-
+  Install Flatpak tools, org.kde.Platform/Sdk 6.11 (and optionally
+  org.flatpak.Builder), and restore/save the .flatpak-builder/cache OSTree
+  cache.
+
+inputs:
+  arch:
+    description: Target CPU architecture (x86_64 or aarch64).
+    required: true
+  install-linter:
+    description: Install org.flatpak.Builder to run flatpak-builder-lint.
+    required: false
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - name: Install Flatpak, SDK 6.11, and optional linter
+      shell: bash
+      env:
+        ARCH: ${{ inputs.arch }}
+        INSTALL_LINTER: ${{ inputs.install-linter }}
+      run: |
+        set -euo pipefail
+        case "${ARCH}" in
+          x86_64|aarch64) ;;
+          *) echo "ERROR: unsupported arch '${ARCH}'" >&2; exit 1 ;;
+        esac
+
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          flatpak \
+          flatpak-builder \
+          elfutils \
+          debugedit \
+          librsvg2-common \
+          python3-yaml
+
+        flatpak remote-add --user --if-not-exists flathub \
+          https://dl.flathub.org/repo/flathub.flatpakrepo
+
+        refs=(org.kde.Platform//6.11 org.kde.Sdk//6.11)
+        if [ "${INSTALL_LINTER}" = "true" ]; then
+          refs+=(org.flatpak.Builder)
+        fi
+
+        flatpak install --user -y --noninteractive flathub "${refs[@]}"
+
+    - name: Cache Flatpak OSTree build cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .flatpak-builder/cache
+        key: flatpak-ostree-${{ inputs.arch }}-${{ hashFiles('packaging/flatpak/io.github.jatkeshave.QLogg.yml') }}
+        restore-keys: flatpak-ostree-${{ inputs.arch }}-
+        save-always: true

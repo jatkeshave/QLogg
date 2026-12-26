@@ -18,7 +18,7 @@
 - [ ] All new/modified files carry SPDX / REUSE headers (or match `REUSE.toml`) and `reuse lint` passes.
 - [ ] Changes stay strictly within the **Qt 6.8 API ceiling** (no Qt 6.9–6.12-only APIs/modules).
 - [ ] No GPLv3-only Qt modules linked (`Charts`, `DataVisualization`, `Quick3D`, `VirtualKeyboard`, `NetworkAuth`, `WaylandCompositor`).
-- [ ] Dual-Qt CI checks pass: Qt 6.8.3 LTS (Ubuntu 22.04) and `org.kde.Sdk//6.11` (Flatpak).
+- [ ] Dual-Qt CI checks pass: Qt 6.8.3 LTS (Ubuntu 22.04 `x86_64` / Ubuntu 24.04 `aarch64`) and `org.kde.Sdk//6.11` (Flatpak).
 - [ ] Formatting & linting pass (`clang-format-18`, `cmake-lint`, `qmllint` / `scripts/check-qmlformat.sh` if QML changed).
 - [ ] Unit/integration/QML tests added or updated; ASan/UBSan and TSan suites pass.
 - [ ] Relevant ADR under `docs/adr/` added or updated if architectural contracts changed.

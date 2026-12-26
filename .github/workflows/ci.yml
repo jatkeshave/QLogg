@@ -10,23 +10,139 @@ on:
     branches: [master]
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Detect changed paths
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+      flatpak: ${{ steps.filter.outputs.flatpak }}
+      dockerfiles: ${{ steps.filter.outputs.dockerfiles }}
+      workflows: ${{ steps.filter.outputs.workflows }}
+    steps:
+      - name: Check out repository
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Classify changed files
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            {
+              echo "code=true"
+              echo "flatpak=true"
+              echo "dockerfiles=false"
+              echo "workflows=true"
+            } >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          if [ "${EVENT_NAME}" = "push" ]; then
+            dockerfiles=false
+            if [ -n "${BEFORE_SHA}" ] && [ "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ] \
+              && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              while IFS= read -r path; do
+                case "${path}" in
+                  packaging/appimage/Dockerfile.*)
+                    dockerfiles=true
+                    break
+                    ;;
+                esac
+              done < <(git diff --name-only "${BEFORE_SHA}..HEAD")
+            fi
+            {
+              echo "code=true"
+              echo "flatpak=true"
+              echo "dockerfiles=${dockerfiles}"
+              echo "workflows=true"
+            } >> "${GITHUB_OUTPUT}"
+            echo "Push event: code=true flatpak=true dockerfiles=${dockerfiles} workflows=true"
+            exit 0
+          fi
+
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "${BASE_SHA}"
+          fi
+
+          code=false
+          flatpak=false
+          dockerfiles=false
+          workflows=false
+
+          while IFS= read -r path; do
+            case "${path}" in
+              src/*|tests/*|benchmarks/*|cmake/*|CMakeLists.txt|CMakePresets.json|.clang-tidy|.cppcheck-suppressions|.qmlformat.ini|scripts/check-qmlformat.sh)
+                code=true
+                ;;
+            esac
+            case "${path}" in
+              packaging/flatpak/*|packaging/linux/*|.github/actions/setup-flatpak/*)
+                flatpak=true
+                ;;
+            esac
+            case "${path}" in
+              packaging/appimage/Dockerfile.*)
+                dockerfiles=true
+                ;;
+            esac
+            case "${path}" in
+              .github/workflows/*|.github/actions/*|.github/lint-requirements.txt|.github/dependabot.yml)
+                workflows=true
+                ;;
+            esac
+            case "${path}" in
+              .github/workflows/ci.yml|.github/actions/setup-toolchain-image/*)
+                code=true
+                flatpak=true
+                ;;
+            esac
+          done < <(git diff --name-only "${BASE_SHA}...HEAD")
+
+          {
+            echo "code=${code}"
+            echo "flatpak=${flatpak}"
+            echo "dockerfiles=${dockerfiles}"
+            echo "workflows=${workflows}"
+          } >> "${GITHUB_OUTPUT}"
+          echo "Detected code=${code} flatpak=${flatpak} dockerfiles=${dockerfiles} workflows=${workflows}"
+
   lint:
     name: Static checks and formatting
+    permissions:
+      contents: read
     runs-on: ubuntu-24.04
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Cache pip downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pip
+          key: lint-pip-${{ runner.os }}-${{ hashFiles('.github/lint-requirements.txt') }}
+          restore-keys: lint-pip-${{ runner.os }}-
 
       - name: Install lint tools
         run: |
+          set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             appstream \
@@ -38,7 +154,7 @@ jobs:
             python3-yaml \
             shellcheck
           python3 -m venv "$RUNNER_TEMP/lint-venv"
-          "$RUNNER_TEMP/lint-venv/bin/pip" install --no-cache-dir reuse cmakelang pyyaml
+          "$RUNNER_TEMP/lint-venv/bin/pip" install -r .github/lint-requirements.txt
           echo "$RUNNER_TEMP/lint-venv/bin" >> "$GITHUB_PATH"
 
           ACTIONLINT_VERSION="1.7.12"
@@ -56,36 +172,21 @@ jobs:
 
       - name: Check CMake linting (cmake-lint)
         run: |
-          cmake_files=()
-          for f in \
-            CMakeLists.txt \
-            src/core/CMakeLists.txt \
-            src/core/cmake/*.cmake \
-            src/app/CMakeLists.txt \
-            src/ui/QLogg/Ui/CMakeLists.txt \
-            tests/CMakeLists.txt \
-            tests/core/CMakeLists.txt \
-            tests/app/CMakeLists.txt \
-            tests/qml/CMakeLists.txt \
-            benchmarks/CMakeLists.txt \
-            cmake/*.cmake; do
-            if [ -f "$f" ]; then
-              cmake_files+=("$f")
-            fi
-          done
+          set -euo pipefail
+          mapfile -d '' -t cmake_files < <(
+            find . \
+              \( -path ./.git -o -path ./.agents -o -path ./build -o -path ./.flatpak-builder \) -prune \
+              -o -type f \( -name 'CMakeLists.txt' -o -path './cmake/*.cmake' -o -path './src/core/cmake/*.cmake' \) \
+              -print0 | sort -z
+          )
           if [ "${#cmake_files[@]}" -eq 0 ]; then
-            echo "No CMake files found; skipping cmake-lint."
-            exit 0
+            echo "ERROR: No CMake files found." >&2
+            exit 1
           fi
           cmake-lint "${cmake_files[@]}"
 
       - name: Check REUSE compliance
-        run: |
-          if [ -f REUSE.toml ]; then
-            reuse lint
-          else
-            echo "REUSE.toml not present yet; skipping reuse lint."
-          fi
+        run: reuse lint
 
       - name: Check shell scripts (shellcheck)
         run: shellcheck -S warning scripts/*.sh packaging/appimage/build-appimage.sh
@@ -94,82 +195,28 @@ jobs:
         run: actionlint .github/workflows/*.yml
 
       - name: Validate AppStream and desktop metadata
-        run: |
-          set -euo pipefail
-          appstreamcli validate --no-net packaging/linux/io.github.jatkeshave.QLogg.metainfo.xml
-          sed 's|@QLOGG_DESKTOP_EXEC@|qlogg %F|' \
-            packaging/linux/io.github.jatkeshave.QLogg.desktop.in \
-            > "$RUNNER_TEMP/io.github.jatkeshave.QLogg.desktop"
-          desktop-file-validate "$RUNNER_TEMP/io.github.jatkeshave.QLogg.desktop"
-
-      - name: Validate Flatpak manifest (when present)
-        run: |
-          if [ -f packaging/flatpak/io.github.jatkeshave.QLogg.yml ]; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends flatpak
-            flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-            flatpak install --user -y --noninteractive flathub org.flatpak.Builder
-            head_sha="$(git rev-parse HEAD)"
-            python3 - packaging/flatpak/io.github.jatkeshave.QLogg.yml \
-              "$RUNNER_TEMP/io.github.jatkeshave.QLogg.yml" "${head_sha}" <<'PY'
-          import sys
-          import yaml
-          from pathlib import Path
-
-          src_path, dst_path, commit_sha = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
-          data = yaml.safe_load(src_path.read_text(encoding="utf-8"))
-          for module in data.get("modules", []):
-              if module.get("name") == "qlogg":
-                  module["sources"] = [
-                      {
-                          "type": "git",
-                          "url": "https://github.com/jatkeshave/QLogg.git",
-                          "commit": commit_sha,
-                      }
-                  ]
-          dst_path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
-          PY
-            flatpak run --user --filesystem="$RUNNER_TEMP:ro" --command=flatpak-builder-lint \
-              org.flatpak.Builder manifest "$RUNNER_TEMP/io.github.jatkeshave.QLogg.yml"
-          else
-            echo "Flatpak manifest not present yet; skipping flatpak-builder-lint."
-          fi
+        uses: ./.github/actions/validate-linux-metadata
 
   static-analysis:
     name: Static analysis (clang-tidy, cppcheck, qmllint, qmlformat)
+    needs: changes
+    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.dockerfiles == 'true'
+    permissions:
+      contents: read
     runs-on: ubuntu-24.04
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Build or restore Ubuntu 22.04 Qt 6.8.3 toolchain image
-        uses: docker/build-push-action@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          context: packaging/appimage
-          file: packaging/appimage/Dockerfile.ubuntu2204
-          tags: qlogg-ubuntu2204:x86_64
-          load: true
-          cache-from: type=gha,scope=ubuntu2204-x86_64
-          cache-to: type=gha,mode=max,scope=ubuntu2204-x86_64
+          persist-credentials: false
 
-      - name: Build thin static-analysis layer (clang-tidy-18)
-        run: |
-          docker build -t qlogg-static-analysis:x86_64 - <<'EOF'
-          FROM qlogg-ubuntu2204:x86_64
-          ENV DEBIAN_FRONTEND=noninteractive
-          RUN curl -fsSL -o /etc/apt/trusted.gpg.d/apt.llvm.org.asc https://apt.llvm.org/llvm-snapshot.gpg.key \
-              && echo "deb https://apt.llvm.org/jammy/ llvm-toolchain-jammy-18 main" > /etc/apt/sources.list.d/llvm-18.list \
-              && apt-get update \
-              && apt-get install -y --no-install-recommends \
-                  clang-tidy-18 \
-                  git \
-              && rm -rf /var/lib/apt/lists/* \
-              && update-alternatives --install /usr/bin/clang-tidy clang-tidy /usr/bin/clang-tidy-18 100 \
-              && git config --global --add safe.directory /workspace
-          EOF
+      - name: Setup static-analysis toolchain image
+        uses: ./.github/actions/setup-toolchain-image
+        with:
+          distro: static-analysis
+          arch: x86_64
+          dockerfile: packaging/appimage/Dockerfile.static-analysis
+          force-build: ${{ needs.changes.outputs.dockerfiles }}
 
       - name: Run clang-tidy, all_qmllint, and qmlformat
         run: |
@@ -180,45 +227,34 @@ jobs:
             bash -euo pipefail -c '
               cmake --preset ci-release
 
-              mapfile -d "" -t cpp_files < <(find src -type f -name "*.cpp" -print0 | sort -z)
-              if [ "${#cpp_files[@]}" -gt 0 ]; then
-                clang-tidy-18 -p build/ci-release "${cpp_files[@]}"
-              else
-                echo "No C++ source files found under src/; skipping clang-tidy."
-              fi
+              find src -type f -name "*.cpp" -print0 | sort -z | \
+                xargs -0 -r -P "$(nproc)" -n 1 clang-tidy-18 -p build/ci-release
 
-              if [ -f src/ui/QLogg/Ui/CMakeLists.txt ]; then
-                cmake --build build/ci-release --target all_qmllint
-                ./scripts/check-qmlformat.sh
-              else
-                echo "QML UI module not present yet; skipping all_qmllint and check-qmlformat."
-              fi
+              cmake --build build/ci-release --target all_qmllint
+              ./scripts/check-qmlformat.sh
             '
 
       - name: Run cppcheck (Ubuntu 24.04)
         run: |
+          set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cppcheck
-          mapfile -d "" -t cpp_files < <(find src -type f -name "*.cpp" -print0 | sort -z)
-          if [ "${#cpp_files[@]}" -gt 0 ]; then
-            cppcheck \
-              --library=qt \
-              --library=posix \
-              --enable=warning,style,performance,portability \
-              --std=c++20 \
-              --error-exitcode=1 \
-              --inline-suppr \
-              --suppressions-list=.cppcheck-suppressions \
-              -I src/core/include \
-              -I src/app \
-              -q \
-              --xml \
-              --xml-version=2 \
-              --output-file="$RUNNER_TEMP/cppcheck.xml" \
-              "${cpp_files[@]}"
-          else
-            echo "No C++ source files found under src/; skipping cppcheck."
-          fi
+          mapfile -d '' -t cpp_files < <(find src -type f -name '*.cpp' -print0 | sort -z)
+          cppcheck \
+            --library=qt \
+            --library=posix \
+            --enable=warning,style,performance,portability \
+            --std=c++20 \
+            --error-exitcode=1 \
+            --inline-suppr \
+            --suppressions-list=.cppcheck-suppressions \
+            -I src/core/include \
+            -I src/app \
+            -q \
+            --xml \
+            --xml-version=2 \
+            --output-file="$RUNNER_TEMP/cppcheck.xml" \
+            "${cpp_files[@]}"
 
       - name: Record cppcheck summary
         if: always()
@@ -252,8 +288,12 @@ jobs:
                       print(f"| `{sev}` | `{eid}` | `{loc}` | {msg} |")
           PY
 
-  build-qt68-ubuntu2204:
+  build-qt68:
     name: Qt 6.8.3 LTS / ${{ matrix.distro_label }} (${{ matrix.arch }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.dockerfiles == 'true'
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -271,85 +311,99 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Build or restore ${{ matrix.distro_label }} Qt 6.8.3 toolchain image
-        uses: docker/build-push-action@v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          context: packaging/appimage
-          file: ${{ matrix.dockerfile }}
-          tags: qlogg-${{ matrix.distro }}:${{ matrix.arch }}
-          load: true
-          cache-from: type=gha,scope=${{ matrix.distro }}-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.distro }}-${{ matrix.arch }}
+          persist-credentials: false
+
+      - name: Setup ${{ matrix.distro_label }} Qt 6.8.3 toolchain image
+        uses: ./.github/actions/setup-toolchain-image
+        with:
+          distro: ${{ matrix.distro }}
+          arch: ${{ matrix.arch }}
+          dockerfile: ${{ matrix.dockerfile }}
+          force-build: ${{ needs.changes.outputs.dockerfiles }}
+
+      - name: Restore ccache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.distro }}-${{ matrix.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-${{ matrix.distro }}-${{ matrix.arch }}-
 
       - name: Configure, build, and test presets
+        env:
+          IMAGE_TAG: qlogg-${{ matrix.distro }}:${{ matrix.arch }}
         run: |
+          set -euo pipefail
+          mkdir -p .ccache
+          HOST_UID="$(id -u)"
+          HOST_GID="$(id -g)"
           docker run --rm \
+            -e CCACHE_DIR=/workspace/.ccache \
+            -e CCACHE_MAXSIZE=1G \
+            -e HOST_UID="${HOST_UID}" \
+            -e HOST_GID="${HOST_GID}" \
             -v "$PWD:/workspace" \
             -w /workspace \
-            qlogg-${{ matrix.distro }}:${{ matrix.arch }} \
+            "${IMAGE_TAG}" \
             bash -euo pipefail -c '
-              cmake --preset ci-release
+              trap "chown -R \"${HOST_UID}:${HOST_GID}\" /workspace/.ccache 2>/dev/null || true" EXIT
+
+              cmake_launcher_args=()
+              if command -v ccache >/dev/null 2>&1; then
+                cmake_launcher_args=(
+                  -DCMAKE_C_COMPILER_LAUNCHER=ccache
+                  -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+                )
+                ccache -z
+              fi
+
+              cmake --preset ci-release "${cmake_launcher_args[@]}"
               cmake --build --preset ci-release
               ctest --preset ci-release --output-on-failure
 
-              if [ -f src/ui/QLogg/Ui/CMakeLists.txt ]; then
-                cmake --build build/ci-release --target all_qmllint
-                ./scripts/check-qmlformat.sh
-              else
-                echo "QML UI module not present yet; skipping all_qmllint and check-qmlformat."
-              fi
+              QT_QPA_PLATFORM=offscreen build/ci-release/benchmarks/bench_4gb_log --smoke-256mib
 
-              if [ -x build/ci-release/benchmarks/bench_4gb_log ]; then
-                QT_QPA_PLATFORM=offscreen build/ci-release/benchmarks/bench_4gb_log --smoke-256mib
-              else
-                echo "bench_4gb_log not present yet; skipping --smoke-256mib."
-              fi
-
-              cmake --preset ci-asan-ubsan
+              cmake --preset ci-asan-ubsan "${cmake_launcher_args[@]}"
               cmake --build --preset ci-asan-ubsan
               ctest --preset ci-asan-ubsan --output-on-failure
 
-              cmake --preset ci-tsan
+              cmake --preset ci-tsan "${cmake_launcher_args[@]}"
               cmake --build --preset ci-tsan
               ctest --preset ci-tsan --output-on-failure
 
-              cmake --preset ci-coverage
+              cmake --preset ci-coverage "${cmake_launcher_args[@]}"
               cmake --build --preset ci-coverage
               ctest --preset ci-coverage --output-on-failure
+
+              if command -v ccache >/dev/null 2>&1; then
+                ccache -s
+              fi
 
               gcovr_extra=()
               if gcovr --help 2>&1 | grep -Fq "negative_hits.warn_once_per_file"; then
                 gcovr_extra+=(--gcov-ignore-parse-errors=negative_hits.warn_once_per_file)
               fi
 
-              if [ -d src/core ]; then
-                gcovr --gcov-executable gcov \
-                  "${gcovr_extra[@]}" \
-                  --exclude-throw-branches --exclude-unreachable-branches \
-                  --root . --filter "src/core/" --exclude ".*moc_.*|.*qrc_.*" \
-                  --fail-under-line 85 --fail-under-branch 80
-              else
-                echo "src/core not present yet; skipping core coverage gate."
-              fi
+              gcovr --gcov-executable gcov \
+                "${gcovr_extra[@]}" \
+                --exclude-throw-branches --exclude-unreachable-branches \
+                --root . --filter "src/core/" --exclude ".*moc_.*|.*qrc_.*" \
+                --fail-under-line 85 --fail-under-branch 80
 
-              if [ -d src/app ]; then
-                gcovr --gcov-executable gcov \
-                  "${gcovr_extra[@]}" \
-                  --exclude-throw-branches --exclude-unreachable-branches \
-                  --root . --filter "src/app/" --exclude ".*moc_.*|.*qrc_.*" \
-                  --fail-under-line 75
-              else
-                echo "src/app not present yet; skipping app coverage gate."
-              fi
+              gcovr --gcov-executable gcov \
+                "${gcovr_extra[@]}" \
+                --exclude-throw-branches --exclude-unreachable-branches \
+                --root . --filter "src/app/" --exclude ".*moc_.*|.*qrc_.*" \
+                --fail-under-line 75
             '
 
   build-flatpak-kde611:
     name: Flatpak org.kde.Sdk//6.11 (${{ matrix.arch }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.flatpak == 'true'
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -361,29 +415,90 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Install Flatpak and org.kde.Sdk//6.11
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils debugedit librsvg2-common
-          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak install --user -y --noninteractive flathub \
-            org.kde.Platform//6.11 \
-            org.kde.Sdk//6.11
+      - name: Setup Flatpak and OSTree cache
+        uses: ./.github/actions/setup-flatpak
+        with:
+          arch: ${{ matrix.arch }}
+          install-linter: 'true'
 
-      - name: Build and test under org.kde.Sdk//6.11
+      - name: Lint Flatpak manifest
         run: |
-          if [ -f packaging/flatpak/io.github.jatkeshave.QLogg.yml ]; then
-            flatpak-builder --user --repo=repo --force-clean build-flatpak \
-              packaging/flatpak/io.github.jatkeshave.QLogg.yml
-            flatpak-builder --user --stop-at=qlogg --force-clean build-flatpak-sdk \
-              packaging/flatpak/io.github.jatkeshave.QLogg.yml
-            flatpak build --share=ipc --nofilesystem=host --filesystem="$PWD" build-flatpak-sdk \
-              env QT_QPA_PLATFORM=offscreen \
-              CMAKE_PREFIX_PATH="/app:/usr" \
-              PKG_CONFIG_PATH="/app/lib/pkgconfig:/app/lib64/pkgconfig:/app/share/pkgconfig" \
-              bash -euo pipefail -s "$PWD" <<'EOF'
+          set -euo pipefail
+          head_sha="$(git rev-parse HEAD)"
+          python3 - packaging/flatpak/io.github.jatkeshave.QLogg.yml \
+            "$RUNNER_TEMP/io.github.jatkeshave.QLogg.yml" "${head_sha}" <<'PY'
+          import sys
+          from pathlib import Path
+          import yaml
+
+          src_path, dst_path, commit_sha = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+          data = yaml.safe_load(src_path.read_text(encoding="utf-8"))
+          for module in data.get("modules", []):
+              if module.get("name") == "qlogg":
+                  module["sources"] = [
+                      {
+                          "type": "git",
+                          "url": "https://github.com/jatkeshave/QLogg.git",
+                          "commit": commit_sha,
+                      }
+                  ]
+          dst_path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+          PY
+          flatpak run --user --filesystem="$RUNNER_TEMP:ro" --command=flatpak-builder-lint \
+            org.flatpak.Builder manifest "$RUNNER_TEMP/io.github.jatkeshave.QLogg.yml"
+
+      - name: Build, lint repo, and test under org.kde.Sdk//6.11
+        run: |
+          set -euo pipefail
+          flatpak-builder --user --repo=repo --force-clean build-flatpak \
+            packaging/flatpak/io.github.jatkeshave.QLogg.yml
+          lint_json="${RUNNER_TEMP}/flatpak-repo-lint.json"
+          flatpak run --user --filesystem="$PWD:ro" --command=flatpak-builder-lint \
+            org.flatpak.Builder repo "$PWD/repo" > "${lint_json}" || true
+          python3 - "${lint_json}" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          raw = Path(sys.argv[1]).read_text(encoding="utf-8").strip()
+          if not raw:
+              print("ERROR: flatpak-builder-lint repo produced empty output.", file=sys.stderr)
+              sys.exit(1)
+          print(raw)
+          try:
+              data = json.loads(raw)
+          except json.JSONDecodeError as exc:
+              print(f"ERROR: invalid JSON from flatpak-builder-lint repo: {exc}", file=sys.stderr)
+              sys.exit(1)
+          if not isinstance(data, dict):
+              print("ERROR: expected JSON object from flatpak-builder-lint repo.", file=sys.stderr)
+              sys.exit(1)
+
+          # Pre-Flathub (v0.2.0) screenshot checks excluded until screenshots are added.
+          ignored = {
+              "metainfo-missing-screenshots",
+              "appstream-screenshots-not-mirrored-in-ostree",
+          }
+          errors = data.get("errors", [])
+          if not isinstance(errors, list):
+              print("ERROR: expected 'errors' list in flatpak-builder-lint JSON.", file=sys.stderr)
+              sys.exit(1)
+          unexpected = [err for err in errors if err not in ignored]
+          if unexpected:
+              print(f"ERROR: unexpected flatpak-builder-lint repo errors: {unexpected}", file=sys.stderr)
+              sys.exit(1)
+          PY
+          flatpak-builder --user --stop-at=qlogg --force-clean build-flatpak-sdk \
+            packaging/flatpak/io.github.jatkeshave.QLogg.yml
+          flatpak build --share=ipc --nofilesystem=host --filesystem="$PWD" build-flatpak-sdk \
+            env QT_QPA_PLATFORM=offscreen \
+            CMAKE_PREFIX_PATH="/app:/usr" \
+            PKG_CONFIG_PATH="/app/lib/pkgconfig:/app/lib64/pkgconfig:/app/share/pkgconfig" \
+            bash -euo pipefail -s "$PWD" <<'EOF'
           cd "$1"
           cmake -S . -B build/flatpak-kde611-tests -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
@@ -396,7 +511,52 @@ jobs:
           cmake --build build/flatpak-kde611-tests
           ctest --test-dir build/flatpak-kde611-tests --output-on-failure
           EOF
-          else
-            flatpak run --user --filesystem="$PWD" --command=bash org.kde.Sdk//6.11 \
-              -c "cmake --preset ci-release && cmake --build --preset ci-release && ctest --preset ci-release --output-on-failure"
-          fi
+
+  ci-gate:
+    name: CI Gate
+    needs:
+      - changes
+      - lint
+      - static-analysis
+      - build-qt68
+      - build-flatpak-kde611
+    if: always()
+    permissions: {}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verify required CI job results
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          LINT_RESULT: ${{ needs.lint.result }}
+          STATIC_ANALYSIS_RESULT: ${{ needs.static-analysis.result }}
+          BUILD_QT68_RESULT: ${{ needs.build-qt68.result }}
+          BUILD_FLATPAK_RESULT: ${{ needs.build-flatpak-kde611.result }}
+        run: |
+          set -euo pipefail
+          failed=0
+
+          require_success() {
+            local name="$1" res="$2"
+            echo "${name}: ${res}"
+            if [ "${res}" != "success" ]; then
+              echo "ERROR: ${name} did not succeed (result: ${res})." >&2
+              failed=1
+            fi
+          }
+
+          allow_skipped() {
+            local name="$1" res="$2"
+            echo "${name}: ${res}"
+            if [ "${res}" != "success" ] && [ "${res}" != "skipped" ]; then
+              echo "ERROR: ${name} failed or was cancelled (result: ${res})." >&2
+              failed=1
+            fi
+          }
+
+          require_success "changes" "${CHANGES_RESULT}"
+          require_success "lint" "${LINT_RESULT}"
+          allow_skipped "static-analysis" "${STATIC_ANALYSIS_RESULT}"
+          allow_skipped "build-qt68" "${BUILD_QT68_RESULT}"
+          allow_skipped "build-flatpak-kde611" "${BUILD_FLATPAK_RESULT}"
+
+          exit "${failed}"

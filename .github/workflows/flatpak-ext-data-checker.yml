@@ -9,9 +9,7 @@ on:
     - cron: '0 6 * * 1'
   workflow_dispatch:
 
-permissions:
-  contents: write
-  pull-requests: write
+permissions: {}
 
 concurrency:
   group: flatpak-ext-data-checker-${{ github.ref }}
@@ -20,16 +18,20 @@ concurrency:
 jobs:
   check-external-data:
     name: Check Flatpak external sources
+    permissions:
+      contents: write
+      pull-requests: write
     runs-on: ubuntu-24.04
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: master
           persist-credentials: false
 
       - name: Run flatpak-external-data-checker
-        uses: docker://ghcr.io/flathub-infra/flatpak-external-data-checker:latest
+        # Multi-arch index digest for ghcr.io/flathub-infra/flatpak-external-data-checker:latest
+        uses: docker://ghcr.io/flathub-infra/flatpak-external-data-checker@sha256:a8b777a17dbcadd12d38f2ea687a189a728b4901b8e5fa1030f13d728fa24e19
         env:
           GIT_AUTHOR_NAME: Flatpak External Data Checker
           GIT_COMMITTER_NAME: Flatpak External Data Checker

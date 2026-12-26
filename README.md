@@ -34,13 +34,20 @@ C++20 and Qt 6 QML following the `QLogg — Material 3` design system.
 
 ## Installation
 
+Prebuilt Linux packages (`x86_64` and `aarch64`) and `SHA256SUMS` are published
+on [GitHub Releases](https://github.com/jatkeshave/QLogg/releases).
+
 ### Flatpak
 
 QLogg targets `org.kde.Platform//6.11` with portal-only permissions (no
-`--filesystem=host` and no `--share=network`):
+`--filesystem=host` and no `--share=network`). Download the single-file
+`.flatpak` bundle for your architecture from
+[GitHub Releases](https://github.com/jatkeshave/QLogg/releases) (Flathub
+submission is planned for `v0.2.0`; see [ROADMAP.md](ROADMAP.md)):
 
 ```sh
-flatpak install flathub io.github.jatkeshave.QLogg
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user QLogg-<version>-<arch>.flatpak
 flatpak run io.github.jatkeshave.QLogg /path/to/app.log
 ```
 
@@ -54,13 +61,30 @@ baseline and monitor rotated inodes via `fstatat`/`openat`.
 
 ### AppImage
 
-AppImages bundle Qt 6.8.3 LTS for `x86_64` (built on Ubuntu 22.04 LTS,
-`glibc 2.35`) and `aarch64` (built on Ubuntu 24.04 LTS, `glibc 2.39`):
+Download an AppImage from
+[GitHub Releases](https://github.com/jatkeshave/QLogg/releases). AppImages
+bundle Qt 6.8.3 LTS for `x86_64` (built on Ubuntu 22.04 LTS, `glibc 2.35`) and
+`aarch64` (built on Ubuntu 24.04 LTS, `glibc 2.39`):
 
 ```sh
 chmod +x QLogg-<version>-<arch>.AppImage
 ./QLogg-<version>-<arch>.AppImage --version
 ./QLogg-<version>-<arch>.AppImage --diagnostics
+```
+
+### Verifying Release Artifacts
+
+Each release publishes `QLogg-<version>-<arch>.AppImage`,
+`QLogg-<version>-<arch>.flatpak` (`x86_64` and `aarch64`), `SHA256SUMS`, and
+GitHub SLSA Build Provenance Attestations:
+
+```sh
+# Verify SHA-256 checksums for downloaded files
+sha256sum -c --ignore-missing SHA256SUMS
+
+# Verify SLSA build provenance with GitHub CLI (gh >= 2.49)
+gh attestation verify QLogg-<version>-<arch>.AppImage --repo jatkeshave/QLogg
+gh attestation verify QLogg-<version>-<arch>.flatpak --repo jatkeshave/QLogg
 ```
 
 ## Usage
@@ -97,6 +121,8 @@ Planned milestones — including macOS support and Flathub submission — live i
 
 - [Roadmap](ROADMAP.md)
 - [Development & Building from Source](docs/DEVELOPMENT.md)
+- [CI/CD Architecture](docs/CI_CD.md)
+- [Release Process](docs/RELEASING.md)
 - [Profiling Guide](docs/PROFILING.md)
 - [Contributing](CONTRIBUTING.md)
 - [Architecture Decision Records](docs/adr/)

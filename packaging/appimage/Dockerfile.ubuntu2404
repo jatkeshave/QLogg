@@ -269,6 +269,7 @@ ENV QT_ROOT=/opt/qt/current \
 # Runtime XCB/Wayland/EGL libraries and `file` needed by linuxdeploy-plugin-qt
 # when deploying Qt 6.8.3's libqxcb.so and libqwayland-*.so plugins.
 RUN apt-get update && apt-get install -y --no-install-recommends \
+        ccache \
         file \
         libegl1 \
         libglib2.0-0t64 \

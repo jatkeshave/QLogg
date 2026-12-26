@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # Idempotent setup script for the public jatkeshave/QLogg GitHub repository,
-# labels, milestones, Projects v2 roadmap board, seeded issues, and master
-# branch protection ruleset.
+# labels, milestones, Projects v2 roadmap board, seeded issues, master branch
+# protection ruleset, and release tag protection ruleset.
 
 set -euo pipefail
 
@@ -15,6 +15,7 @@ PROJECT_TITLE="QLogg Roadmap"
 DESCRIPTION="Read-only Linux Material 3 large log viewer built with C++20 and Qt 6 QML"
 HOMEPAGE="https://github.com/${FULL_REPO}"
 RULESET_NAME="Protect master"
+TAG_RULESET_NAME="Protect release tags"
 
 script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 repo_root="$(CDPATH='' cd -- "${script_dir}/.." && pwd)"
@@ -301,7 +302,7 @@ ensure_issue \
 
 ensure_issue \
     "[Release]: Tag and verify v0.1.0 Linux AppImage & Flatpak release" \
-    "Tag \`v0.1.0\`, confirm the release workflow produces signed/checksummed Linux \`x86_64\` and \`aarch64\` AppImage and Flatpak artifacts, and run smoke tests on clean environments." \
+    "Tag \`v0.1.0\`, confirm the release workflow produces checksummed (\`SHA256SUMS\`) and SLSA provenance-attested Linux \`x86_64\` and \`aarch64\` AppImage and Flatpak artifacts, and run smoke tests on clean environments." \
     "area:packaging" \
     "v0.1.0" \
     "High" "Packaging" "v0.1.0"
@@ -314,9 +315,26 @@ ensure_issue \
     "Low" "Core" "Backlog"
 
 # ---------------------------------------------------------------------------
-# Step 8: Configure solo-maintainer-friendly branch protection ruleset on master
+# Step 8: Configure branch and release tag protection rulesets
 # ---------------------------------------------------------------------------
-log "Step 8/8: Configuring branch protection ruleset '${RULESET_NAME}' on master..."
+log "Step 8/8: Configuring rulesets '${RULESET_NAME}' (master) and '${TAG_RULESET_NAME}' (v* tags)..."
+
+upsert_ruleset() {
+    local name="$1"
+    local payload="$2"
+    local existing_id
+
+    existing_id="$(gh api "repos/${FULL_REPO}/rulesets" \
+        --jq ".[] | select(.name == \"${name}\") | .id" | head -n 1 || true)"
+
+    if [ -n "$existing_id" ]; then
+        printf '%s\n' "$payload" | gh api -X PUT "repos/${FULL_REPO}/rulesets/${existing_id}" --input - >/dev/null
+        log "Updated ruleset '${name}' (id=${existing_id})."
+    else
+        printf '%s\n' "$payload" | gh api -X POST "repos/${FULL_REPO}/rulesets" --input - >/dev/null
+        log "Created ruleset '${name}'."
+    fi
+}
 
 ruleset_payload="$(cat <<'JSON'
 {
@@ -352,6 +370,7 @@ ruleset_payload="$(cat <<'JSON'
         "strict_required_status_checks_policy": false,
         "do_not_enforce_on_create": true,
         "required_status_checks": [
+          { "context": "CI Gate" },
           { "context": "Static checks and formatting" },
           { "context": "Static analysis (clang-tidy, cppcheck, qmllint, qmlformat)" },
           { "context": "Analyze (c-cpp)" }
@@ -363,15 +382,30 @@ ruleset_payload="$(cat <<'JSON'
 JSON
 )"
 
-existing_ruleset_id="$(gh api "repos/${FULL_REPO}/rulesets" \
-    --jq ".[] | select(.name == \"${RULESET_NAME}\") | .id" | head -n 1 || true)"
+tag_ruleset_payload="$(cat <<'JSON'
+{
+  "name": "Protect release tags",
+  "target": "tag",
+  "enforcement": "active",
+  "conditions": {
+    "ref_name": {
+      "include": ["refs/tags/v*"],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {
+      "type": "deletion"
+    },
+    {
+      "type": "non_fast_forward"
+    }
+  ]
+}
+JSON
+)"
 
-if [ -n "$existing_ruleset_id" ]; then
-    printf '%s\n' "$ruleset_payload" | gh api -X PUT "repos/${FULL_REPO}/rulesets/${existing_ruleset_id}" --input - >/dev/null
-    log "Updated ruleset '${RULESET_NAME}' (id=${existing_ruleset_id})."
-else
-    printf '%s\n' "$ruleset_payload" | gh api -X POST "repos/${FULL_REPO}/rulesets" --input - >/dev/null
-    log "Created ruleset '${RULESET_NAME}'."
-fi
+upsert_ruleset "$RULESET_NAME" "$ruleset_payload"
+upsert_ruleset "$TAG_RULESET_NAME" "$tag_ruleset_payload"
 
 log "Done! Repository: https://github.com/${FULL_REPO} | Project v2 #${project_number}"

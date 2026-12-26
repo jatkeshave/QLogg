@@ -75,9 +75,18 @@ if ! command -v cppcheck >/dev/null 2>&1; then
     exit 1
 fi
 
-printf 'static-analysis check: running %s (build dir: %s) on %d file(s)\n' \
-    "$CLANG_TIDY" "$build_dir" "${#files[@]}"
-"$CLANG_TIDY" -p "$build_dir" "${files[@]}"
+jobs="${QLOGG_JOBS:-}"
+if [ -z "$jobs" ]; then
+    if command -v nproc >/dev/null 2>&1; then
+        jobs="$(nproc)"
+    else
+        jobs=1
+    fi
+fi
+
+printf 'static-analysis check: running %s (build dir: %s, jobs: %s) on %d file(s)\n' \
+    "$CLANG_TIDY" "$build_dir" "$jobs" "${#files[@]}"
+printf '%s\0' "${files[@]}" | xargs -0 -P "$jobs" -n 1 "$CLANG_TIDY" -p "$build_dir"
 
 printf 'static-analysis check: running cppcheck on %d file(s)\n' "${#files[@]}"
 cppcheck \

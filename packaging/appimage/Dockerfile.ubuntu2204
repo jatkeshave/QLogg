@@ -270,12 +270,19 @@ ENV QT_ROOT=/opt/qt/current \
 # Runtime XCB/Wayland/EGL libraries and `file` needed by linuxdeploy-plugin-qt
 # when deploying Qt 6.8.3's libqxcb.so and libqwayland-*.so plugins.
 RUN apt-get update && apt-get install -y --no-install-recommends \
+        ccache \
         file \
         libegl1 \
+        libglib2.0-0 \
+        libgssapi-krb5-2 \
+        libice6 \
+        libsm6 \
         libwayland-client0 \
         libwayland-cursor0 \
         libwayland-egl1 \
+        libx11-xcb1 \
         libxcb-cursor0 \
+        libxcb-glx0 \
         libxcb-icccm4 \
         libxcb-image0 \
         libxcb-keysyms1 \
@@ -283,10 +290,38 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libxcb-render-util0 \
         libxcb-render0 \
         libxcb-shape0 \
+        libxcb-shm0 \
+        libxcb-sync1 \
+        libxcb-xfixes0 \
         libxcb-xinerama0 \
         libxcb-xkb1 \
         libxkbcommon-x11-0 \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && shopt -s nullglob \
+    && for bin in \
+        /opt/qt/current/libexec/qmlimportscanner \
+        /opt/qt/current/lib/libQt6Core.so.6 \
+        /opt/qt/current/lib/libQt6Gui.so.6 \
+        /opt/qt/current/lib/libQt6Qml.so.6 \
+        /opt/qt/current/lib/libQt6Quick.so.6 \
+        /opt/qt/current/lib/libQt6Svg.so.6 \
+        /opt/qt/current/plugins/platforms/libqxcb.so \
+        /opt/qt/current/plugins/platforms/libqwayland-egl.so \
+        /opt/qt/current/plugins/platforms/libqwayland-generic.so \
+        /opt/qt/current/plugins/platforms/libqoffscreen.so \
+        /opt/qt/current/plugins/xcbglintegrations/*.so \
+        /opt/qt/current/plugins/imageformats/*.so \
+        /opt/qt/current/plugins/iconengines/*.so \
+        /opt/qt/current/plugins/platforminputcontexts/*.so \
+        /opt/qt/current/plugins/platformthemes/libqxdgdesktopportal.so \
+        /opt/qt/current/plugins/tls/*.so; do \
+        out="$(LD_LIBRARY_PATH="/opt/qt/current/lib:/usr/local/lib:/usr/local/lib64" ldd "${bin}")"; \
+        if echo "${out}" | grep -Fq "not found"; then \
+            echo "ERROR: Missing shared libraries for ${bin}:" >&2; \
+            echo "${out}" | grep -F "not found" >&2; \
+            exit 1; \
+        fi; \
+    done
 
 RUN update-alternatives --install /usr/bin/gcov gcov /usr/bin/gcov-12 100
 
