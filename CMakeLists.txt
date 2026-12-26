@@ -51,6 +51,45 @@ include("${CMAKE_SOURCE_DIR}/cmake/Sanitizers.cmake")
 
 if(EXISTS "${CMAKE_SOURCE_DIR}/src/core/CMakeLists.txt")
     include("${CMAKE_SOURCE_DIR}/cmake/Dependencies.cmake")
+endif()
+
+# Embed absolute DT_RUNPATH entries in build-tree binaries so direct execution
+# and `ldd` work in the build tree without LD_LIBRARY_PATH. Install-tree RPATH
+# remains $ORIGIN-relative via qt_standard_project_setup().
+if(UNIX AND NOT APPLE)
+    set(CMAKE_SKIP_BUILD_RPATH FALSE)
+    set(CMAKE_BUILD_WITH_INSTALL_RPATH FALSE)
+    set(CMAKE_BUILD_RPATH_USE_ORIGIN FALSE)
+    add_link_options("LINKER:--enable-new-dtags")
+
+    set(_qlogg_build_rpaths "$<TARGET_FILE_DIR:Qt6::Core>")
+    foreach(qlogg_dep_dir IN LISTS
+        PCRE2_8_LIBRARY_DIRS
+        ROARING_LIBRARY_DIRS
+        LibArchive_LIBRARY_DIRS
+        UCHARDET_LIBRARY_DIRS
+        HS_LIBRARY_DIRS
+    )
+        if(qlogg_dep_dir)
+            get_filename_component(_qlogg_dep_abs "${qlogg_dep_dir}" ABSOLUTE)
+            if(NOT _qlogg_dep_abs IN_LIST CMAKE_CXX_IMPLICIT_LINK_DIRECTORIES)
+                list(APPEND _qlogg_build_rpaths "${_qlogg_dep_abs}")
+            endif()
+        endif()
+    endforeach()
+
+    if(TARGET roaring::roaring)
+        get_target_property(_qlogg_roaring_type roaring::roaring TYPE)
+        if(_qlogg_roaring_type STREQUAL "SHARED_LIBRARY")
+            list(APPEND _qlogg_build_rpaths "$<TARGET_FILE_DIR:roaring::roaring>")
+        endif()
+    endif()
+
+    list(APPEND CMAKE_BUILD_RPATH ${_qlogg_build_rpaths})
+    list(REMOVE_DUPLICATES CMAKE_BUILD_RPATH)
+endif()
+
+if(EXISTS "${CMAKE_SOURCE_DIR}/src/core/CMakeLists.txt")
     add_subdirectory(src/core)
 endif()
 
