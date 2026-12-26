@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: 2026 Keshav Jat
+# SPDX-License-Identifier: Apache-2.0
+
+blank_issues_enabled: false
+contact_links:
+  - name: Roadmap & Platform Support
+    url: https://github.com/jatkeshave/QLogg/blob/master/ROADMAP.md
+    about: Check planned milestones, including post-v0.1 macOS support status.
+  - name: Security Policy
+    url: https://github.com/jatkeshave/QLogg/blob/master/SECURITY.md
+    about: Report security vulnerabilities privately via GitHub Security Advisories.
