@@ -4,7 +4,10 @@
 #pragma once
 
 #include "AppConfig.h"
+#include "ConfigStore.h"
 #include "LogTabController.h"
+#include "PreferencesController.h"
+#include "QtTextDecoder.h"
 
 #include "qlogg/core/ChunkCacheCoordinator.h"
 
@@ -17,6 +20,8 @@
 #include <QUrl>
 #include <QVariantList>
 #include <QtQml/qqmlregistration.h>
+
+#include <memory>
 
 namespace qlogg::app {
 
@@ -34,6 +39,7 @@ class ApplicationController : public QObject {
 
 public:
     explicit ApplicationController(QObject* parent = nullptr);
+    ApplicationController(QString configDir, QString stateDir, QObject* parent = nullptr);
     ~ApplicationController() override;
 
     ApplicationController(const ApplicationController&) = delete;
@@ -70,15 +76,39 @@ public:
     Q_INVOKABLE void closeTab(int index);
     Q_INVOKABLE void nextTab();
     Q_INVOKABLE void sendSelectionToScratchpad(const QString& text);
+    Q_INVOKABLE void updateWindowGeometry(int width, int height, bool maximized);
 
     void openStdinTab(int stdinFd = 0);
     void handleIpcOpenFiles(const QStringList& paths, const QString& activationToken);
+    void applyConfig(const AppConfig& config);
+    void restoreSession();
+    void saveSession();
+
+    [[nodiscard]] bool hasAnyPortalTab() const noexcept;
 
     qlogg::core::ChunkCacheCoordinator& chunkCache() noexcept {
         return m_chunkCache;
     }
+    const qlogg::core::ChunkCacheCoordinator& chunkCache() const noexcept {
+        return m_chunkCache;
+    }
+    ConfigStore& configStore() noexcept {
+        return m_configStore;
+    }
+    const ConfigStore& configStore() const noexcept {
+        return m_configStore;
+    }
+    PreferencesController* preferencesController() noexcept {
+        return m_preferences.get();
+    }
+    std::shared_ptr<const QtTextDecoder> textDecoder() const noexcept {
+        return m_textDecoder;
+    }
     const AppConfig& config() const noexcept {
         return m_config;
+    }
+    const SessionState& sessionState() const noexcept {
+        return m_session;
     }
 
 signals:
@@ -91,13 +121,19 @@ signals:
     void raiseWindowRequested(const QString& activationToken);
 
 private:
+    void initializeStoreAndPreferences();
+    void configureTabFromConfig(LogTabController& tab);
     void openLocalPath(const QString& path);
     static QString canonicalizePath(const QString& path);
 
     static ApplicationController* s_instance;
 
     qlogg::core::ChunkCacheCoordinator m_chunkCache;
+    ConfigStore m_configStore;
     AppConfig m_config;
+    SessionState m_session;
+    std::shared_ptr<QtTextDecoder> m_textDecoder;
+    std::unique_ptr<PreferencesController> m_preferences;
     std::size_t m_workerThreads = 1;
     qlogg::core::TabId m_nextTabId = 1;
 

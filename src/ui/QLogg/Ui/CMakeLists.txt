@@ -24,6 +24,7 @@ qt_add_qml_module(qlogg_ui
         BookmarksPopup.qml
         PlaceholderScreen.qml
         MainLogViewerScreen.qml
+        PreferencesSettingsScreen.qml
     RESOURCES
         assets/fonts/SpaceGrotesk-SemiBold.ttf
         assets/fonts/SpaceGrotesk-Bold.ttf

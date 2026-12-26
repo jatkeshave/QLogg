@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Keshav Jat
 // SPDX-License-Identifier: Apache-2.0
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -18,6 +20,23 @@ ApplicationWindow {
     color: DesignTokens.surface
 
     readonly property LogTabController activeTab: ApplicationController.activeTab
+    readonly property int shortcutsRevision: PreferencesController.shortcutsRevision
+    readonly property bool shortcutsSuspended: {
+        const prefs = screenLoader.item as PreferencesSettingsScreen;
+        return prefs !== null && prefs.recordingShortcut;
+    }
+
+    function resolvedSequences(actionId, revision) {
+        if (revision < 0) {
+            return [];
+        }
+        const seq = PreferencesController.shortcutForAction(actionId);
+        return seq.length > 0 ? [seq] : [];
+    }
+
+    Component.onCompleted: {
+        DesignTokens.isDark = PreferencesController.isDarkTheme;
+    }
 
     // Window drop target for drag-and-drop log file opening
     DropArea {
@@ -39,9 +58,31 @@ ApplicationWindow {
         }
     }
 
-    // Default keyboard shortcuts (Item #79)
+    Connections {
+        target: PreferencesController
+
+        function onThemeChanged() {
+            if (DesignTokens.isDark !== PreferencesController.isDarkTheme) {
+                DesignTokens.isDark = PreferencesController.isDarkTheme;
+            }
+        }
+    }
+
+    Connections {
+        target: DesignTokens
+
+        function onIsDarkChanged() {
+            const expectedTheme = DesignTokens.isDark ? "dark" : "light";
+            if (PreferencesController.theme !== expectedTheme) {
+                PreferencesController.theme = expectedTheme;
+            }
+        }
+    }
+
+    // Customizable keyboard shortcuts (Items #73 & #79)
     Shortcut {
-        sequences: [StandardKey.Open]
+        sequences: window.resolvedSequences("open", window.shortcutsRevision)
+        enabled: !window.shortcutsSuspended
         onActivated: {
             ApplicationController.setActiveScreen(0);
             const viewer = screenLoader.item as MainLogViewerScreen;
@@ -52,20 +93,20 @@ ApplicationWindow {
     }
 
     Shortcut {
-        sequences: ["Ctrl+W"]
-        enabled: ApplicationController.activeTabIndex >= 0
+        sequences: window.resolvedSequences("closeTab", window.shortcutsRevision)
+        enabled: !window.shortcutsSuspended && ApplicationController.activeTabIndex >= 0
         onActivated: ApplicationController.closeTab(ApplicationController.activeTabIndex)
     }
 
     Shortcut {
-        sequences: ["Ctrl+Tab"]
-        enabled: ApplicationController.tabCount > 1
+        sequences: window.resolvedSequences("nextTab", window.shortcutsRevision)
+        enabled: !window.shortcutsSuspended && ApplicationController.tabCount > 1
         onActivated: ApplicationController.nextTab()
     }
 
     Shortcut {
-        sequences: [StandardKey.Find]
-        enabled: window.activeTab !== null
+        sequences: window.resolvedSequences("search", window.shortcutsRevision)
+        enabled: !window.shortcutsSuspended && window.activeTab !== null
         onActivated: {
             ApplicationController.setActiveScreen(0);
             const viewer = screenLoader.item as MainLogViewerScreen;
@@ -76,44 +117,44 @@ ApplicationWindow {
     }
 
     Shortcut {
-        sequences: ["F3"]
-        enabled: window.activeTab !== null
+        sequences: window.resolvedSequences("nextMatch", window.shortcutsRevision)
+        enabled: !window.shortcutsSuspended && window.activeTab !== null
         onActivated: window.activeTab.search.nextMatch()
     }
 
     Shortcut {
-        sequences: ["Shift+F3"]
-        enabled: window.activeTab !== null
+        sequences: window.resolvedSequences("prevMatch", window.shortcutsRevision)
+        enabled: !window.shortcutsSuspended && window.activeTab !== null
         onActivated: window.activeTab.search.prevMatch()
     }
 
     Shortcut {
-        sequences: ["Ctrl+G"]
-        enabled: window.activeTab !== null
+        sequences: window.resolvedSequences("jumpToLine", window.shortcutsRevision)
+        enabled: !window.shortcutsSuspended && window.activeTab !== null
         onActivated: jumpDialog.open()
     }
 
     Shortcut {
-        sequences: ["Ctrl+B"]
-        enabled: window.activeTab !== null
+        sequences: window.resolvedSequences("toggleBookmark", window.shortcutsRevision)
+        enabled: !window.shortcutsSuspended && window.activeTab !== null
         onActivated: window.activeTab.toggleBookmark(window.activeTab.cursorLine)
     }
 
     Shortcut {
-        sequences: ["F2"]
-        enabled: window.activeTab !== null
+        sequences: window.resolvedSequences("nextBookmark", window.shortcutsRevision)
+        enabled: !window.shortcutsSuspended && window.activeTab !== null
         onActivated: window.activeTab.nextBookmark()
     }
 
     Shortcut {
-        sequences: ["Shift+F2"]
-        enabled: window.activeTab !== null
+        sequences: window.resolvedSequences("prevBookmark", window.shortcutsRevision)
+        enabled: !window.shortcutsSuspended && window.activeTab !== null
         onActivated: window.activeTab.prevBookmark()
     }
 
     Shortcut {
-        sequences: ["Ctrl+Shift+D"]
-        enabled: window.activeTab !== null
+        sequences: window.resolvedSequences("sendToScratchpad", window.shortcutsRevision)
+        enabled: !window.shortcutsSuspended && window.activeTab !== null
         onActivated: {
             const viewer = screenLoader.item as MainLogViewerScreen;
             if (viewer) {
@@ -123,18 +164,20 @@ ApplicationWindow {
     }
 
     Shortcut {
-        sequences: ["Ctrl+,"]
+        sequences: window.resolvedSequences("preferences", window.shortcutsRevision)
+        enabled: !window.shortcutsSuspended
         onActivated: ApplicationController.setActiveScreen(4)
     }
 
     Shortcut {
-        sequences: ["Ctrl+Q"]
+        sequences: window.resolvedSequences("quit", window.shortcutsRevision)
+        enabled: !window.shortcutsSuspended
         onActivated: Qt.quit()
     }
 
     Shortcut {
-        sequences: ["Ctrl+Shift+T"]
-        enabled: window.activeTab !== null
+        sequences: window.resolvedSequences("toggleFollowTail", window.shortcutsRevision)
+        enabled: !window.shortcutsSuspended && window.activeTab !== null
         onActivated: window.activeTab.followTail = !window.activeTab.followTail
     }
 
@@ -173,7 +216,7 @@ ApplicationWindow {
                     case 3:
                         return filtersPlaceholder;
                     case 4:
-                        return settingsPlaceholder;
+                        return preferencesComponent;
                     default:
                         return mainViewerComponent;
                     }
@@ -248,12 +291,8 @@ ApplicationWindow {
     }
 
     Component {
-        id: settingsPlaceholder
+        id: preferencesComponent
 
-        PlaceholderScreen {
-            screenTitle: qsTr("Preferences & Encoding Settings")
-            screenDescription: qsTr("Engine cache budgets, Vectorscan toggle, typography, encoding defaults, shortcuts, licenses, and diagnostics.")
-            targetPhase: qsTr("Planned for Phase 2")
-        }
+        PreferencesSettingsScreen {}
     }
 }
