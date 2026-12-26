@@ -751,13 +751,19 @@ Result<CompiledSearchPlan> SearchCoordinator::startSearch(const DocumentSnapshot
             if (!isOk(sliceRes)) {
                 const Error& err = getError(sliceRes);
                 if (err.code != ErrorCode::Cancelled) {
-                    std::scoped_lock lock(mergeMutex);
-                    if (!hasError) {
-                        hasError = true;
-                        firstError = err;
+                    bool shouldRequestStop = false;
+                    {
+                        std::scoped_lock lock(mergeMutex);
+                        if (!hasError) {
+                            hasError = true;
+                            firstError = err;
+                            shouldRequestStop = true;
+                        }
+                        mergeCv.notify_all();
+                    }
+                    if (shouldRequestStop) {
                         runCancelSource.request_stop();
                     }
-                    mergeCv.notify_all();
                 }
                 break;
             }

@@ -113,6 +113,7 @@ void LineIndexer::resetLocked(ContentGeneration generation, EncodingId encoding,
     bomChecked_ = false;
     isSourceComplete_ = false;
     indexedBytes_ = 0;
+    pendingCarryLen_ = 0;
     completedLines_ = 0;
     currentLineStart_ = 0;
     currentLineHasBytes_ = false;
@@ -222,6 +223,7 @@ Result<> LineIndexer::start(IByteSource& source, EncodingId encoding, FramingCla
         }
         needBomCheck = !bomChecked_;
         resumeOffset = indexedBytes_;
+        pendingCarryLen_ = 0;
     }
 
     if (needBomCheck) {
@@ -355,6 +357,7 @@ Result<> LineIndexer::start(IByteSource& source, EncodingId encoding, FramingCla
                 }
 
                 indexedBytes_ = bufBaseOffset + alignedLen;
+                pendingCarryLen_ = 0;
                 bytesScannedThisCall += alignedLen;
 
                 const auto now = std::chrono::steady_clock::now();
@@ -393,6 +396,9 @@ Result<> LineIndexer::start(IByteSource& source, EncodingId encoding, FramingCla
             if (isSourceComplete_) {
                 indexedBytes_ = bufBaseOffset + alignedLen + newCarryLen;
                 currentLineHasBytes_ = (indexedBytes_ > currentLineStart_);
+                pendingCarryLen_ = 0;
+            } else {
+                pendingCarryLen_ = newCarryLen;
             }
         }
         carryLen = newCarryLen;
@@ -407,9 +413,14 @@ Result<> LineIndexer::start(IByteSource& source, EncodingId encoding, FramingCla
     std::shared_ptr<const DocumentSnapshot> finalSnap;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (carryLen > 0 && isSourceComplete_) {
-            indexedBytes_ = bufBaseOffset + carryLen;
-            currentLineHasBytes_ = (indexedBytes_ > currentLineStart_);
+        if (carryLen > 0) {
+            if (isSourceComplete_) {
+                indexedBytes_ = bufBaseOffset + carryLen;
+                currentLineHasBytes_ = (indexedBytes_ > currentLineStart_);
+                pendingCarryLen_ = 0;
+            } else {
+                pendingCarryLen_ = carryLen;
+            }
         }
         publishLocked(nullptr, true);
         finalSnap = publishedSnapshot_;
@@ -426,11 +437,10 @@ std::shared_ptr<const DocumentSnapshot> LineIndexer::snapshot() const {
 }
 
 void LineIndexer::finalizeTrailingPartialLineLocked() {
-    if (source_ != nullptr) {
-        const std::uint64_t srcSize = source_->size();
-        if (srcSize > indexedBytes_) {
-            indexedBytes_ = srcSize;
-        }
+    // Only finalize trailing incomplete code-unit bytes already read by start().
+    if (pendingCarryLen_ > 0) {
+        indexedBytes_ += pendingCarryLen_;
+        pendingCarryLen_ = 0;
     }
     currentLineHasBytes_ = (indexedBytes_ > currentLineStart_);
 
