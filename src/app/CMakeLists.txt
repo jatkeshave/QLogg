@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: 2026 Keshav Jat
+# SPDX-License-Identifier: Apache-2.0
+
+qt_add_library(qlogg_app STATIC)
+
+qt_add_qml_module(qlogg_app
+    URI QLogg.App
+    RESOURCE_PREFIX /qt/qml
+    OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/qml/QLogg/App"
+    DEPENDENCIES
+        QtQuick
+    SOURCES
+        AppConfig.h
+        ApplicationController.h
+        ApplicationController.cpp
+        LoggingCategories.h
+        LoggingCategories.cpp
+        LogTabController.h
+        LogTabController.cpp
+        LogViewportItem.h
+        LogViewportItem.cpp
+        MatchOverviewBarItem.h
+        MatchOverviewBarItem.cpp
+        SearchController.h
+        SearchController.cpp
+        SingleInstanceService.h
+        SingleInstanceService.cpp
+)
+
+target_include_directories(qlogg_app
+    PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+        "$<TARGET_PROPERTY:qlogg_core,INTERFACE_INCLUDE_DIRECTORIES>"
+)
+
+target_link_libraries(qlogg_app
+    PUBLIC
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Qml
+        Qt6::Quick
+        Qt6::QuickControls2
+        Qt6::QuickDialogs2
+        Qt6::QmlIntegration
+        Qt6::Svg
+        Qt6::Network
+    PRIVATE
+        qlogg_core
+        qlogg_warnings
+        qlogg_sanitizers
+)
