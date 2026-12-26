@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: 2026 Keshav Jat
+# SPDX-License-Identifier: Apache-2.0
+
+exclude: '^(\.agents/|skills-lock\.json|docs/designs/qlogg\.md|LICENSES/)'
+
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace
+        exclude: '\.md$'
+      - id: end-of-file-fixer
+      - id: check-yaml
+        args: [--allow-multiple-documents]
+      - id: check-json
+      - id: check-toml
+      - id: check-added-large-files
+        args: [--maxkb=1024]
+
+  - repo: local
+    hooks:
+      - id: clang-format-18
+        name: clang-format-18
+        entry: clang-format-18 --dry-run --Werror
+        language: system
+        types_or: [c, c++]
+        files: '^(src|tests|benchmarks)/.*\.(h|cpp)$'
+
+      - id: cmake-lint
+        name: cmake-lint
+        entry: cmake-lint
+        language: system
+        files: '(^|/)CMakeLists\.txt$|^cmake/.*\.cmake$'
+
+      - id: reuse-lint
+        name: reuse lint
+        entry: reuse lint
+        language: system
+        pass_filenames: false

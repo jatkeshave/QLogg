@@ -1,0 +1,9 @@
+QLogg (io.github.jatkeshave.QLogg)
+Copyright 2026 Keshav Jat
+
+This product includes software developed by Keshav Jat (`jatkeshave`).
+Licensed under the Apache License, Version 2.0 (see LICENSE and LICENSES/Apache-2.0.txt).
+
+For third-party libraries, bundled fonts, icons, and LGPL-3.0-only / LGPL-2.1-or-later
+dynamic-linking and replacement notices (including Qt 6.8.3 LTS / 6.11 and uchardet v0.0.8),
+see THIRD_PARTY_NOTICES.md.

@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: 2026 Keshav Jat
+# SPDX-License-Identifier: Apache-2.0
+
+# Build and cache outputs
+build/
+.cache/
+compile_commands.json
+
+# Packaging artifacts
+AppDir/
+*.AppImage
+*.flatpak
+.flatpak-builder/
+flatpak_app/
+repo/
+
+# Coverage and test reports
+coverage/
+*.gcda
+*.gcno
+*.gcov
+test-results/
+
+# Local developer workspace
+.dev/
+CMakeUserPresets.json
+docs/designs/qlogg.md
+.vscode/
+__pycache__/

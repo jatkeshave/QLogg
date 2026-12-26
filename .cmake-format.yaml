@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: 2026 Keshav Jat
+# SPDX-License-Identifier: Apache-2.0
+
+format:
+  line_width: 100
+  tab_size: 4
+  use_tabchars: false
+  max_subgroups_hwrap: 4
+  max_pargs_hwrap: 6
+  max_rows_cmdline: 2
+  max_lines_hwrap: 2
+  separate_ctrl_name_with_space: false
+  separate_fn_name_with_space: false
+  dangle_parens: true
+  command_case: canonical
+  keyword_case: unchanged
+  autosort: false
+  line_ending: unix
+
+lint:
+  disabled_codes:
+    - C0113 # Missing comment in statement which seems to have a comment
+  function_pattern: '[0-9a-z_]+'
+  macro_pattern: '[0-9A-Z_]+'
+  global_var_pattern: '[A-Z][0-9A-Z_]+'
+  internal_var_pattern: '_[A-Z][0-9A-Z_]+'
+  local_var_pattern: '[a-z][a-z0-9_]+'
+  private_var_pattern: '_[0-9a-z_]+'
+  public_var_pattern: '[A-Z][0-9A-Z_]+'
+  argument_var_pattern: '[a-z][a-z0-9_]+'
+  keyword_pattern: '[A-Z][0-9A-Z_]+'
+  max_conditionals_custom_parser: 2
+  min_statement_spacing: 1
+  max_statement_spacing: 2
+  max_returns: 6
+  max_branches: 15
+  max_arguments: 6
+  max_localvars: 20
+  max_statements: 60
+
+markup:
+  enable_markup: false

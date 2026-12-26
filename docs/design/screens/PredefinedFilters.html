@@ -1,0 +1,134 @@
+<!-- SPDX-FileCopyrightText: 2026 Keshav Jat -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>QLogg — Screen 5: Predefined Filters &amp; Archives</title>
+  <style>
+    :root {
+      --surface: #F8F9FF; --surface-low: #F0F3FA; --surface-base: #E9EEF7;
+      --surface-high: #E1E8F2; --surface-highest: #D8E1ED;
+      --primary: #93000B; --on-primary: #FFFFFF;
+      --secondary: #006399; --on-secondary: #FFFFFF;
+      --text-primary: #111827; --text-secondary: #4B5563; --outline: #CBD5E1;
+      --live-bg: #15803D; --live-fg: #FFFFFF;
+      --font-display: "Space Grotesk", sans-serif;
+      --font-ui: "Inter", system-ui, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, monospace;
+    }
+    html.dark {
+      --surface: #031427; --surface-low: #081C33; --surface-base: #0D233D;
+      --surface-high: #142B47; --surface-highest: #1C3554;
+      --primary: #FFB4AB; --on-primary: #690005;
+      --secondary: #94CCFF; --on-secondary: #003353;
+      --text-primary: #E5E7EB; --text-secondary: #9CA3AF; --outline: #243B55;
+      --live-bg: #4ADE80; --live-fg: #052E16;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: var(--font-ui); font-size: 13px; background: var(--surface); color: var(--text-primary); height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+    .shell { display: flex; flex: 1; min-height: 0; }
+    .rail { width: 64px; flex: 0 0 64px; background: var(--surface-low); border-right: 1px solid var(--outline); display: flex; flex-direction: column; align-items: center; padding: 12px 0; gap: 8px; }
+    .rail a, .rail button { width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center; text-decoration: none; font-size: 10px; font-weight: 500; color: var(--text-secondary); border: none; background: transparent; cursor: pointer; }
+    .rail a.active { background: var(--surface-highest); color: var(--primary); font-weight: 600; }
+    .live-badge { font-size: 9px; font-weight: 700; padding: 2px 6px; border-radius: 9999px; background: var(--live-bg); color: var(--live-fg); margin-bottom: 4px; }
+    .spacer { flex: 1; }
+    .content { flex: 1; overflow: auto; padding: 24px; display: flex; flex-direction: column; gap: 20px; }
+    .hdr { display: flex; align-items: center; gap: 12px; }
+    .hdr h1 { font-family: var(--font-display); font-size: 24px; line-height: 32px; }
+    .search { width: 280px; height: 34px; padding: 0 12px; border-radius: 9999px; border: 1px solid var(--outline); background: var(--surface-low); color: var(--text-primary); }
+    .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .card { background: var(--surface-low); border: 1px solid var(--outline); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+    .card h3 { font-family: var(--font-display); font-size: 15px; line-height: 20px; }
+    .pattern { font-family: var(--font-mono); font-size: 12px; color: var(--secondary); background: var(--surface); border: 1px solid var(--outline); border-radius: 6px; padding: 6px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .actions { display: flex; gap: 6px; margin-top: 4px; }
+    .btn { padding: 5px 10px; border-radius: 6px; border: 1px solid var(--outline); background: var(--surface); color: var(--text-primary); font-size: 12px; font-weight: 500; cursor: pointer; }
+    .btn-primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+    .section-hdr { display: flex; align-items: center; gap: 12px; }
+    .section-hdr h2 { font-family: var(--font-display); font-size: 18px; line-height: 24px; }
+    .list { background: var(--surface-low); border: 1px solid var(--outline); border-radius: 12px; overflow: hidden; }
+    .list-row { padding: 10px 14px; border-bottom: 1px solid var(--outline); display: flex; align-items: center; gap: 12px; }
+    .list-row:last-child { border-bottom: none; }
+    .mono { font-family: var(--font-mono); font-size: 12px; color: var(--text-secondary); }
+    .statusbar { height: 28px; flex: 0 0 28px; background: var(--surface-high); border-top: 1px solid var(--outline); display: flex; align-items: center; padding: 0 12px; gap: 16px; font-size: 12px; color: var(--text-secondary); }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <nav class="rail" aria-label="Primary Navigation">
+      <div class="live-badge">LIVE</div>
+      <a href="MainLogViewer.html">Logs</a>
+      <a href="HighlightersConfig.html">Rules</a>
+      <a href="ScratchpadDecoder.html">Decode</a>
+      <a class="active" href="PredefinedFilters.html">Filters</a>
+      <div class="spacer"></div>
+      <a href="PreferencesSettings.html">Prefs</a>
+      <button onclick="document.documentElement.classList.toggle('dark')">Theme</button>
+    </nav>
+    <main class="content">
+      <div class="hdr">
+        <h1>Predefined Filters &amp; Archives</h1>
+        <div class="spacer"></div>
+        <input class="search" type="search" placeholder="Search filter cards…" aria-label="Search predefined filters">
+        <button class="btn btn-primary">+ New Filter</button>
+      </div>
+      <section class="grid" aria-label="3-column Predefined Regex Filter Cards">
+        <article class="card">
+          <h3>Errors &amp; Fatal</h3>
+          <div class="pattern">ERROR|FATAL|timeout</div>
+          <div class="actions"><button class="btn">Combine OR</button><button class="btn btn-primary">Apply filter</button></div>
+        </article>
+        <article class="card">
+          <h3>HTTP 5xx Responses</h3>
+          <div class="pattern">status=5[0-9]{2}\b</div>
+          <div class="actions"><button class="btn">Combine OR</button><button class="btn btn-primary">Apply filter</button></div>
+        </article>
+        <article class="card">
+          <h3>OOM &amp; Kernel Kills</h3>
+          <div class="pattern">Out of memory|Killed process</div>
+          <div class="actions"><button class="btn">Combine OR</button><button class="btn btn-primary">Apply filter</button></div>
+        </article>
+        <article class="card">
+          <h3>Slow Queries (&ge; 1s)</h3>
+          <div class="pattern">latency_ms=[0-9]{4,}</div>
+          <div class="actions"><button class="btn">Combine OR</button><button class="btn btn-primary">Apply filter</button></div>
+        </article>
+        <article class="card">
+          <h3>TLS / Auth Failures</h3>
+          <div class="pattern">x509:|401 Unauthorized|403 Forbidden</div>
+          <div class="actions"><button class="btn">Combine OR</button><button class="btn btn-primary">Apply filter</button></div>
+        </article>
+        <article class="card">
+          <h3>JWT / Encoded Payloads</h3>
+          <div class="pattern">eyJ[A-Za-z0-9_-]+\.eyJ</div>
+          <div class="actions"><button class="btn">Combine OR</button><button class="btn btn-primary">Apply filter</button></div>
+        </article>
+      </section>
+
+      <div class="section-hdr">
+        <h2>Pinned Favorites</h2>
+      </div>
+      <div class="list">
+        <div class="list-row"><strong>prod-api.log</strong><span class="mono">/var/log/gateway/prod-api.log</span><div class="spacer"></div><button class="btn">Open</button></div>
+        <div class="list-row"><strong>systemd-journal.log</strong><span class="mono">/var/log/journal-export.log</span><div class="spacer"></div><button class="btn">Open</button></div>
+      </div>
+
+      <div class="section-hdr">
+        <h2>Compressed Archives &amp; Staged Spools</h2>
+        <div class="spacer"></div>
+        <span class="mono">$XDG_CACHE_HOME/qlogg/extracted/ · 1.42 / 8.00 GiB used</span>
+        <button class="btn">Clear Unlocked Cache</button>
+      </div>
+      <div class="list">
+        <div class="list-row"><strong>worker-02.log.zst</strong><span class="mono">meta.json · 1.10 GiB uncompressed · Locked (open tab)</span><div class="spacer"></div><button class="btn">Focus Tab</button></div>
+        <div class="list-row"><strong>incident-2026-12-19.tar.gz</strong><span class="mono">meta.json · 328 MiB uncompressed · Unlocked</span><div class="spacer"></div><button class="btn">Open</button></div>
+      </div>
+    </main>
+  </div>
+  <footer class="statusbar">
+    <span>Archive reserve: &ge; 512 MiB free · 4 GiB/entry cap · 200:1 info banner</span>
+    <div class="spacer"></div>
+    <span>OR combinator escapes !isRegex operands only</span>
+  </footer>
+</body>
+</html>
