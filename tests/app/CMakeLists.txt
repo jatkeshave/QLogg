@@ -43,7 +43,30 @@ add_test(
     COMMAND tst_log_viewport_64bit
 )
 
-set_tests_properties(tst_single_instance_ipc tst_log_viewport_64bit
+qt_add_executable(tst_config_store
+    tst_config_store.cpp
+)
+
+target_link_libraries(tst_config_store
+    PRIVATE
+        qlogg_app
+        qlogg_appplugin
+        qlogg_core
+        Qt6::Core
+        Qt6::Test
+        qlogg_warnings
+        qlogg_sanitizers
+)
+
+add_test(
+    NAME tst_config_store
+    COMMAND tst_config_store
+)
+
+set_tests_properties(
+    tst_single_instance_ipc
+    tst_log_viewport_64bit
+    tst_config_store
     PROPERTIES
         RUN_SERIAL TRUE
 )
