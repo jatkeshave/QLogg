@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 Keshav Jat
+# SPDX-License-Identifier: Apache-2.0
+
+# Minimal cppcheck suppressions for QLogg.
+# Do not add blanket suppressions that hide genuine bugs; use inline comments
+# (`// cppcheck-suppress <id>`) with rationale for single-line false positives.
+
+# System and Qt SDK headers are intentionally excluded from cppcheck scans.
+missingIncludeSystem
+
+# Pre-commit runs cppcheck on subsets of changed files, so not every entry matches.
+unmatchedSuppression
+
+# Suppress informational checker-coverage summary noise in non-verbose runs.
+checkersReport
+
+# Qt implicitly shared types (e.g. QString) are idiomatically returned by value
+# from Q_PROPERTY getters; returning const references risks dangling references.
+returnByReference
+
+# Qt setters idiomatically name parameters after their corresponding getter
+# (e.g. setPattern(const QString& pattern) alongside pattern() const).
+shadowFunction
+
+# Stylistic preference: do not force rewriting readable explicit loops into STL
+# algorithm calls across Qt controller code and hot-path scanners.
+useStlAlgorithm
