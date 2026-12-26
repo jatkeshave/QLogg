@@ -466,27 +466,37 @@ public:
 
     [[nodiscard]] bool canMatchEmpty() noexcept {
         std::size_t pos = 0U;
-        return parseAlternation(pos, 0);
+        const bool result = parseAlternation(pos, 0);
+        return hitDepthLimit_ || result;
     }
 
 private:
     [[nodiscard]] bool parseAlternation(std::size_t& pos, int depth) noexcept {
-        if (depth > kMaxRegexNestingDepth) {
+        if (hitDepthLimit_ || depth > kMaxRegexNestingDepth) {
+            hitDepthLimit_ = true;
+            pos = pattern_.size();
             return true;
         }
         bool anyNullable = parseConcat(pos, depth);
-        while (pos < pattern_.size() && pattern_[pos] == '|') {
+        while (!hitDepthLimit_ && pos < pattern_.size() && pattern_[pos] == '|') {
             ++pos;
             const bool branchNullable = parseConcat(pos, depth);
             anyNullable = anyNullable || branchNullable;
         }
-        return anyNullable;
+        return hitDepthLimit_ || anyNullable;
     }
 
     [[nodiscard]] bool parseConcat(std::size_t& pos, int depth) noexcept {
+        if (hitDepthLimit_) {
+            return true;
+        }
         bool allNullable = true;
-        while (pos < pattern_.size() && pattern_[pos] != '|' && pattern_[pos] != ')') {
+        while (!hitDepthLimit_ && pos < pattern_.size() && pattern_[pos] != '|' &&
+               pattern_[pos] != ')') {
             bool atomNullable = parseAtom(pos, depth);
+            if (hitDepthLimit_) {
+                return true;
+            }
             if (parseQuantifierIsZeroMin(pos)) {
                 atomNullable = true;
             }
@@ -687,6 +697,7 @@ private:
     }
 
     std::string_view pattern_;
+    bool hitDepthLimit_ = false;
 };
 
 void appendReplacementUtf8(std::string& out) {

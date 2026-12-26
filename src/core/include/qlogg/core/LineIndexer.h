@@ -80,6 +80,7 @@ private:
     bool isSourceComplete_ = false;
 
     std::uint64_t indexedBytes_ = 0;
+    std::size_t pendingCarryLen_ = 0;
     LineNumber completedLines_ = 0;
     ByteOffset currentLineStart_ = 0;
     bool currentLineHasBytes_ = false;
