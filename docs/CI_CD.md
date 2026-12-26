@@ -38,8 +38,11 @@ Shared setup logic lives in local composite actions so `ci.yml` and
 ## CI pipeline architecture
 
 `ci.yml` uses a lightweight `changes` job (`Detect changed paths`) that inspects
-`git diff --name-only` on pull requests (and outputs `true` for every category
-on `push` and `workflow_dispatch`). Documentation-only pull requests skip heavy
+`git diff --name-only` on pull requests. On `push` to `master`, it enables
+`code`, `flatpak`, and `workflows` while computing `dockerfiles` via `git diff`
+so non-Dockerfile pushes still pull prebuilt GHCR images; on
+`workflow_dispatch`, it sets `code`, `flatpak`, and `workflows` to `true` and
+`dockerfiles` to `false`. Documentation-only pull requests skip heavy
 C++/Flatpak/CodeQL builds while still running `lint` and passing `CI Gate`.
 
 ```mermaid
@@ -73,12 +76,12 @@ flowchart LR
 
 | Job | Display name | Scope and enforced gates |
 | --- | --- | --- |
-| `changes` | `Detect changed paths` | Sets `code`, `flatpak`, `dockerfiles`, and `workflows` outputs via `git diff --name-only` (all `true` on `push` / `workflow_dispatch`) |
+| `changes` | `Detect changed paths` | Sets `code`, `flatpak`, `dockerfiles`, and `workflows` via `git diff --name-only` on PRs; on `push`, sets `code`/`flatpak`/`workflows` to `true` and computes `dockerfiles` via `git diff`; on `workflow_dispatch`, sets `dockerfiles=false` |
 | `lint` | `Static checks and formatting` | Always runs: `./scripts/check-clang-format.sh`, dynamic `cmake-lint` across all CMake files, `reuse lint`, `shellcheck -S warning`, `actionlint .github/workflows/*.yml`, and `validate-linux-metadata` |
 | `static-analysis` | `Static analysis (clang-tidy, cppcheck, qmllint, qmlformat)` | Runs inside `qlogg-static-analysis:x86_64`: parallel `clang-tidy-18` (`-p build/ci-release`), `all_qmllint`, `./scripts/check-qmlformat.sh`, plus `cppcheck` with Markdown job summary |
 | `build-qt68` | `Qt 6.8.3 LTS / Ubuntu 22.04 (x86_64)` & `Qt 6.8.3 LTS / Ubuntu 24.04 (aarch64)` | Runs inside pinned toolchain images with `ccache`: `ci-release` build + `ctest`, `bench_4gb_log --smoke-256mib`, `ci-asan-ubsan`, `ci-tsan`, `ci-coverage` + `gcovr` (`src/core/` `>= 85%` line / `>= 80%` branch; `src/app/` `>= 75%` line) |
 | `build-flatpak-kde611` | `Flatpak org.kde.Sdk//6.11 (x86_64 / aarch64)` | Uses `setup-flatpak`: runs `flatpak-builder-lint` on both the manifest and exported `repo`, builds QLogg with `-DQLOGG_FLATPAK_BUILD=ON`, and runs offscreen `ctest` |
-| `ci-gate` | `CI Gate` | `if: always()` aggregator across `changes`, `lint`, `static-analysis`, `build-qt68`, and `build-flatpak-kde611`; fails unless every upstream job is `success` or `skipped` |
+| `ci-gate` | `CI Gate` | `if: always()` aggregator across `changes`, `lint`, `static-analysis`, `build-qt68`, and `build-flatpak-kde611`; requires `changes` and `lint` to be `success`, and `static-analysis`, `build-qt68`, and `build-flatpak-kde611` to be `success` or `skipped` |
 | `analyze` (`codeql.yml`) | `Analyze (c-cpp)` | Builds `ci-release` (`Vectorscan=OFF`, tests/benchmarks off) under CodeQL Action v4 (`build-mode: manual`) with `security-extended,security-and-quality` |
 
 ### Branch and tag protection
@@ -91,8 +94,8 @@ flowchart LR
    - `Static checks and formatting`
    - `Static analysis (clang-tidy, cppcheck, qmllint, qmlformat)`
    - `Analyze (c-cpp)`
-2. **`v*` tag protection ruleset:** Prevents deletion and non-fast-forward
-   updates on `refs/tags/v*` so released tags remain immutable.
+2. **`Protect release tags` (tag ruleset):** Prevents deletion and
+   non-fast-forward updates on `refs/tags/v*` so released tags remain immutable.
 
 ## Toolchain containers and caching strategy
 
@@ -149,8 +152,8 @@ flowchart TD
 | Image tag | Dockerfile | Runner | Contents and role |
 | --- | --- | --- | --- |
 | `ghcr.io/jatkeshave/qlogg-ubuntu2204:x86_64` | [Dockerfile.ubuntu2204](../packaging/appimage/Dockerfile.ubuntu2204) | `ubuntu-24.04` | Ubuntu 22.04, `gcc-12`, `ccache`, CMake 3.30.5, Qt 6.8.3 LTS, Vectorscan (`-DFAT_RUNTIME=ON`), PCRE2, CRoaring, uchardet |
-| `ghcr.io/jatkeshave/qlogg-ubuntu2404:aarch64` | [Dockerfile.ubuntu2404](../packaging/appimage/Dockerfile.ubuntu2404) | `ubuntu-24.04-arm` | Ubuntu 24.04, `gcc-12`, `ccache`, CMake 3.30.5, Qt 6.8.3 LTS, Vectorscan (NEON), PCRE2, CRoaring, uchardet |
-| `ghcr.io/jatkeshave/qlogg-static-analysis:x86_64` | `packaging/appimage/Dockerfile.static-analysis` | `ubuntu-24.04` | Thin layer on `qlogg-ubuntu2204:x86_64` adding SHA-256-verified LLVM 18 `signed-by` keyring, `clang-tidy-18`, and `git` |
+| `ghcr.io/jatkeshave/qlogg-ubuntu2404:aarch64` | [Dockerfile.ubuntu2404](../packaging/appimage/Dockerfile.ubuntu2404) | `ubuntu-24.04-arm` | Ubuntu 24.04, system `gcc`/`g++` (GCC 13), `ccache`, CMake 3.30.5, Qt 6.8.3 LTS, Vectorscan (NEON), PCRE2, CRoaring, uchardet |
+| `ghcr.io/jatkeshave/qlogg-static-analysis:x86_64` | [Dockerfile.static-analysis](../packaging/appimage/Dockerfile.static-analysis) | `ubuntu-24.04` | Thin layer on `qlogg-ubuntu2204:x86_64` adding SHA-256-verified LLVM 18 `signed-by` keyring, `clang-tidy-18`, and `git` |
 
 ### Caching layers
 
@@ -159,7 +162,7 @@ flowchart TD
 | Toolchain images | GHCR registry + Buildx `type=gha` fallback | Per `distro` and `arch` | Eliminates rebuilding Qt 6.8.3 and native deps on every run |
 | C/C++ object files | `actions/cache` (`.ccache` mounted into Docker) | `ccache-<distro>-<arch>-...` | Accelerates `ci-release`, ASan/UBSan, TSan, and coverage builds in `build-qt68` |
 | Flatpak OSTree | `actions/cache` (`.flatpak-builder/cache`) | `flatpak-ostree-<arch>-<manifest-hash>` | Avoids recompiling `ragel`, `boost`, `vectorscan`, `CRoaring`, and `uchardet` inside Flatpak |
-| `linuxdeploy` tools | `actions/cache` (`LINUXDEPLOY_CACHE_DIR`) | Per `arch` + pinned release tags | Reuses SHA-256-verified `linuxdeploy` and `linuxdeploy-plugin-qt` binaries |
+| `linuxdeploy` tools | `actions/cache` (`LINUXDEPLOY_CACHE_DIR`) | `linuxdeploy-<arch>-<hash of packaging/appimage/build-appimage.sh>` | Reuses SHA-256-verified `linuxdeploy` and `linuxdeploy-plugin-qt` binaries |
 | Python lint venv | `actions/cache` (pip cache) | `.github/lint-requirements.txt` hash | Speeds up `reuse`, `cmakelang`, and `pyyaml` setup in `lint` |
 | CodeQL deps | `actions/cache` + Qt action cache | `CRoaring 4.2.1` + `Qt 6.8.3` | Avoids rebuilding `CRoaring` on every CodeQL run |
 
@@ -291,7 +294,7 @@ act -W .github/workflows/ci.yml -j lint \
     -P ubuntu-24.04=catthehacker/ubuntu:act-24.04
 
 # Dry-run release metadata validation with a synthetic tag event
-printf '{"ref": "refs/tags/v0.1.0"}\n' > /tmp/qlogg-tag-event.json
+printf '{"ref": "refs/tags/v0.1.0", "ref_name": "v0.1.0"}\n' > /tmp/qlogg-tag-event.json
 act -n -W .github/workflows/release.yml -j validate-release-metadata \
     -e /tmp/qlogg-tag-event.json \
     -P ubuntu-24.04=catthehacker/ubuntu:act-24.04

@@ -86,7 +86,8 @@ creating a GitHub Release or provenance attestations.
 ## Step-by-step release checklist
 
 1. **Verify `master` health:** Confirm the latest `master` commit passes
-   `CI Gate`, `Static checks and formatting`, `Static analysis`, and
+   `CI Gate`, `Static checks and formatting`,
+   `Static analysis (clang-tidy, cppcheck, qmllint, qmlformat)`, and
    `Analyze (c-cpp)`.
 2. **Prepare the release PR (`release/X.Y.Z`):**
    - Update `VERSION X.Y.Z` in `CMakeLists.txt`.
@@ -152,9 +153,9 @@ sha256sum -c --ignore-missing SHA256SUMS
 Verify SLSA build provenance attestations with the GitHub CLI (`gh >= 2.49`):
 
 ```sh
-gh attestation verify QLogg-<version>-x86_64.AppImage --owner jatkeshave
-gh attestation verify QLogg-<version>-x86_64.flatpak --owner jatkeshave
-gh attestation verify SHA256SUMS --owner jatkeshave
+gh attestation verify QLogg-<version>-x86_64.AppImage --repo jatkeshave/QLogg
+gh attestation verify QLogg-<version>-x86_64.flatpak --repo jatkeshave/QLogg
+gh attestation verify SHA256SUMS --repo jatkeshave/QLogg
 ```
 
 ## Failed release recovery and rollback runbook

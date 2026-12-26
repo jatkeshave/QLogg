@@ -83,8 +83,8 @@ GitHub SLSA Build Provenance Attestations:
 sha256sum -c --ignore-missing SHA256SUMS
 
 # Verify SLSA build provenance with GitHub CLI (gh >= 2.49)
-gh attestation verify QLogg-<version>-<arch>.AppImage --owner jatkeshave
-gh attestation verify QLogg-<version>-<arch>.flatpak --owner jatkeshave
+gh attestation verify QLogg-<version>-<arch>.AppImage --repo jatkeshave/QLogg
+gh attestation verify QLogg-<version>-<arch>.flatpak --repo jatkeshave/QLogg
 ```
 
 ## Usage
