@@ -393,6 +393,7 @@ private slots:
         SearchQuery q;
         q.pattern = "(a+)+b";
         q.isRegex = true;
+        q.preferVectorscan = false;
 
         const auto res =
             coordinator.startSearch(*snap, q, LineEndingMode::Lf, {}, stopSrc.get_token());
