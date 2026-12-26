@@ -58,7 +58,7 @@ jobs:
 
       - name: Cache CRoaring 4.2.1
         id: cache-croaring
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/croaring-install
           key: croaring-4.2.1-ubuntu-24.04-v1
