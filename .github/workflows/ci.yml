@@ -456,8 +456,42 @@ jobs:
           set -euo pipefail
           flatpak-builder --user --repo=repo --force-clean build-flatpak \
             packaging/flatpak/io.github.jatkeshave.QLogg.yml
+          lint_json="${RUNNER_TEMP}/flatpak-repo-lint.json"
           flatpak run --user --filesystem="$PWD:ro" --command=flatpak-builder-lint \
-            org.flatpak.Builder repo "$PWD/repo"
+            org.flatpak.Builder repo "$PWD/repo" > "${lint_json}" || true
+          python3 - "${lint_json}" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          raw = Path(sys.argv[1]).read_text(encoding="utf-8").strip()
+          if not raw:
+              print("ERROR: flatpak-builder-lint repo produced empty output.", file=sys.stderr)
+              sys.exit(1)
+          print(raw)
+          try:
+              data = json.loads(raw)
+          except json.JSONDecodeError as exc:
+              print(f"ERROR: invalid JSON from flatpak-builder-lint repo: {exc}", file=sys.stderr)
+              sys.exit(1)
+          if not isinstance(data, dict):
+              print("ERROR: expected JSON object from flatpak-builder-lint repo.", file=sys.stderr)
+              sys.exit(1)
+
+          # Pre-Flathub (v0.2.0) screenshot checks excluded until screenshots are added.
+          ignored = {
+              "metainfo-missing-screenshots",
+              "appstream-screenshots-not-mirrored-in-ostree",
+          }
+          errors = data.get("errors", [])
+          if not isinstance(errors, list):
+              print("ERROR: expected 'errors' list in flatpak-builder-lint JSON.", file=sys.stderr)
+              sys.exit(1)
+          unexpected = [err for err in errors if err not in ignored]
+          if unexpected:
+              print(f"ERROR: unexpected flatpak-builder-lint repo errors: {unexpected}", file=sys.stderr)
+              sys.exit(1)
+          PY
           flatpak-builder --user --stop-at=qlogg --force-clean build-flatpak-sdk \
             packaging/flatpak/io.github.jatkeshave.QLogg.yml
           flatpak build --share=ipc --nofilesystem=host --filesystem="$PWD" build-flatpak-sdk \

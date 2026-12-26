@@ -56,3 +56,4 @@ runs:
         path: .flatpak-builder/cache
         key: flatpak-ostree-${{ inputs.arch }}-${{ hashFiles('packaging/flatpak/io.github.jatkeshave.QLogg.yml') }}
         restore-keys: flatpak-ostree-${{ inputs.arch }}-
+        save-always: true
