@@ -4,8 +4,11 @@
 #include "ApplicationController.h"
 #include "ConfigStore.h"
 #include "DiagnosticsReporter.h"
+#include "HighlightersController.h"
 #include "LoggingCategories.h"
+#include "PredefinedFiltersController.h"
 #include "PreferencesController.h"
+#include "ScratchpadPipelineController.h"
 #include "SingleInstanceService.h"
 
 #include "qlogg/core/ChunkCacheCoordinator.h"
@@ -161,6 +164,10 @@ int main(int argc, char* argv[]) {
     qlogg::app::ApplicationController appController;
     qlogg::app::ApplicationController::setInstance(&appController);
     qlogg::app::PreferencesController::setInstance(appController.preferencesController());
+    qlogg::app::HighlightersController::setInstance(appController.highlightersController());
+    qlogg::app::ScratchpadPipelineController::setInstance(appController.scratchpadController());
+    qlogg::app::PredefinedFiltersController::setInstance(
+        appController.predefinedFiltersController());
 
     qlogg::app::DiagnosticsReporter diagnosticsReporter(appController.chunkCache(),
                                                         appController.configStore());
@@ -219,6 +226,9 @@ int main(int argc, char* argv[]) {
     flushSessionOnce();
     ipcService.stopListening();
     qlogg::app::DiagnosticsReporter::setInstance(nullptr);
+    qlogg::app::PredefinedFiltersController::setInstance(nullptr);
+    qlogg::app::ScratchpadPipelineController::setInstance(nullptr);
+    qlogg::app::HighlightersController::setInstance(nullptr);
     qlogg::app::PreferencesController::setInstance(nullptr);
     qlogg::app::ApplicationController::setInstance(nullptr);
     return rc;
