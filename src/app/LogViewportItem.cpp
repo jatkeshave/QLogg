@@ -18,12 +18,20 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QQuickWindow>
+#include <QSGNode>
+#include <QSGSimpleRectNode>
+#include <QSGSimpleTextureNode>
+#include <QSGTexture>
+#include <QSGTransformNode>
 #include <QWheelEvent>
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <limits>
+#include <memory>
+#include <unordered_map>
 
 namespace qlogg::app {
 
@@ -77,6 +85,139 @@ bool isWordChar(char32_t cp) noexcept {
                cp == '_';
     }
     return cp != 0x3000U; // Ideographic space
+}
+
+// Merges highlighter MatchSpan intervals (already flattened last-wins) with SearchMatch intervals
+// into sorted, disjoint ResolvedSpans where SearchMatch overrides overlapping highlights.
+void buildResolvedSpans(const std::vector<qlogg::core::HighlightSpan>& rawSpans,
+                        std::size_t lineLen, std::vector<ViewportRowCache::ResolvedSpan>& out) {
+    out.clear();
+    if (rawSpans.empty() || lineLen == 0) {
+        return;
+    }
+
+    std::vector<ViewportRowCache::ResolvedSpan> hl;
+    std::vector<ViewportRowCache::ResolvedSpan> srch;
+    hl.reserve(rawSpans.size());
+    srch.reserve(rawSpans.size());
+
+    for (const auto& sp : rawSpans) {
+        if (sp.lengthBytes == 0) {
+            continue;
+        }
+        const std::uint64_t s = sp.startByte;
+        if (s >= lineLen) {
+            continue;
+        }
+        const std::uint64_t e = std::min<std::uint64_t>(s + sp.lengthBytes, lineLen);
+        if (e <= s) {
+            continue;
+        }
+        if (sp.source == qlogg::core::SpanSource::SearchMatch) {
+            srch.push_back(ViewportRowCache::ResolvedSpan{
+                static_cast<std::uint32_t>(s), static_cast<std::uint32_t>(e), 0U, 0U, true});
+        } else {
+            hl.push_back(ViewportRowCache::ResolvedSpan{static_cast<std::uint32_t>(s),
+                                                        static_cast<std::uint32_t>(e), sp.fgRgba,
+                                                        sp.bgRgba, false});
+        }
+    }
+
+    auto sortAndCoalesceSearch = [](std::vector<ViewportRowCache::ResolvedSpan>& v) {
+        if (v.size() <= 1U) {
+            return;
+        }
+        std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) {
+            return a.startByte < b.startByte ||
+                   (a.startByte == b.startByte && a.endByte < b.endByte);
+        });
+        std::size_t write = 0;
+        for (std::size_t i = 1; i < v.size(); ++i) {
+            if (v[i].startByte <= v[write].endByte) {
+                v[write].endByte = std::max(v[write].endByte, v[i].endByte);
+            } else {
+                v[++write] = v[i];
+            }
+        }
+        v.resize(write + 1);
+    };
+
+    sortAndCoalesceSearch(srch);
+    if (hl.size() > 1U) {
+        std::sort(hl.begin(), hl.end(),
+                  [](const auto& a, const auto& b) { return a.startByte < b.startByte; });
+    }
+
+    if (srch.empty()) {
+        out = std::move(hl);
+        return;
+    }
+    if (hl.empty()) {
+        out = std::move(srch);
+        return;
+    }
+
+    out.reserve(hl.size() + srch.size() * 2U);
+    std::size_t hi = 0;
+    std::size_t si = 0;
+    std::uint32_t cur = 0;
+    while (hi < hl.size() || si < srch.size()) {
+        if (si >= srch.size()) {
+            const auto& h = hl[hi++];
+            if (h.endByte > cur) {
+                auto seg = h;
+                seg.startByte = std::max(seg.startByte, cur);
+                out.push_back(seg);
+                cur = seg.endByte;
+            }
+            continue;
+        }
+        if (hi >= hl.size()) {
+            const auto& s = srch[si++];
+            if (s.endByte > cur) {
+                auto seg = s;
+                seg.startByte = std::max(seg.startByte, cur);
+                out.push_back(seg);
+                cur = seg.endByte;
+            }
+            continue;
+        }
+
+        const auto& h = hl[hi];
+        const auto& s = srch[si];
+        const std::uint32_t hStart = std::max(h.startByte, cur);
+        const std::uint32_t sStart = std::max(s.startByte, cur);
+
+        if (h.endByte <= cur) {
+            ++hi;
+            continue;
+        }
+        if (s.endByte <= cur) {
+            ++si;
+            continue;
+        }
+
+        if (sStart <= hStart) {
+            auto seg = s;
+            seg.startByte = sStart;
+            out.push_back(seg);
+            cur = seg.endByte;
+            ++si;
+        } else {
+            // Highlighter segment strictly before next search match
+            const std::uint32_t segEnd = std::min(h.endByte, sStart);
+            if (segEnd > hStart) {
+                auto seg = h;
+                seg.startByte = hStart;
+                seg.endByte = segEnd;
+                out.push_back(seg);
+                cur = segEnd;
+            }
+            if (h.endByte <= sStart) {
+                ++hi;
+            }
+        }
+    }
 }
 
 class LogViewportAccessible final : public QAccessibleInterface, public QAccessibleTextInterface {
@@ -197,6 +338,86 @@ QAccessibleInterface* logViewportAccessibleFactory(const QString& /*className*/,
     return nullptr;
 }
 
+class ViewportRootNode final : public QSGTransformNode {
+public:
+    ViewportRootNode() {
+        bgLayer = new QSGNode();
+        wholeLineBgLayer = new QSGNode();
+        overlayLayer = new QSGNode();
+        rowTextureLayer = new QSGNode();
+        cursorGutterNode = new QSGSimpleTextureNode();
+        cursorGutterNode->setFiltering(QSGTexture::Nearest);
+        cursorGutterNode->setOwnsTexture(false);
+        cursorGutterLayer = new QSGNode();
+
+        appendChildNode(bgLayer);
+        appendChildNode(wholeLineBgLayer);
+        appendChildNode(overlayLayer);
+        appendChildNode(rowTextureLayer);
+        appendChildNode(cursorGutterLayer);
+    }
+
+    ~ViewportRootNode() override {
+        // Detach texture nodes before destroying owned QSGTexture objects (ownsTexture == false).
+        while (QSGNode* child = rowTextureLayer->firstChild()) {
+            rowTextureLayer->removeChildNode(child);
+            delete child;
+        }
+        if (cursorGutterNodeAttached) {
+            cursorGutterLayer->removeChildNode(cursorGutterNode);
+            cursorGutterNodeAttached = false;
+        }
+        delete cursorGutterNode;
+        texturesByTileId.clear();
+        cursorGutterTexture.reset();
+    }
+
+    QSGNode* bgLayer = nullptr;
+    QSGNode* wholeLineBgLayer = nullptr;
+    QSGNode* overlayLayer = nullptr;
+    QSGNode* rowTextureLayer = nullptr;
+    QSGNode* cursorGutterLayer = nullptr;
+    QSGSimpleTextureNode* cursorGutterNode = nullptr;
+    bool cursorGutterNodeAttached = false;
+
+    std::uint64_t lastPoolGeneration = 0;
+    std::unordered_map<std::uint64_t, std::unique_ptr<QSGTexture>> texturesByTileId;
+    std::uint64_t lastCursorGutterTileId = 0;
+    std::unique_ptr<QSGTexture> cursorGutterTexture;
+};
+
+template <typename RectVec> bool reconcileFlatColorLayer(QSGNode* layer, const RectVec& rects) {
+    bool added = false;
+    QSGNode* node = layer->firstChild();
+    for (const auto& entry : rects) {
+        QSGSimpleRectNode* flat = nullptr;
+        const bool isNew = (node == nullptr);
+        if (!isNew) {
+            flat = static_cast<QSGSimpleRectNode*>(node);
+            node = node->nextSibling();
+        } else {
+            flat = new QSGSimpleRectNode();
+        }
+        if (flat->rect() != entry.rect) {
+            flat->setRect(entry.rect);
+        }
+        if (flat->color() != entry.color) {
+            flat->setColor(entry.color);
+        }
+        if (isNew) {
+            layer->appendChildNode(flat);
+            added = true;
+        }
+    }
+    while (node != nullptr) {
+        QSGNode* next = node->nextSibling();
+        layer->removeChildNode(node);
+        delete node;
+        node = next;
+    }
+    return added;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -265,10 +486,9 @@ void ViewportRowCache::evictIfNeeded() {
 // LogViewportItem
 // ---------------------------------------------------------------------------
 
-LogViewportItem::LogViewportItem(QQuickItem* parent) : QQuickPaintedItem(parent) {
+LogViewportItem::LogViewportItem(QQuickItem* parent) : QQuickItem(parent) {
     registerAccessibilityFactory();
-    setRenderTarget(QQuickPaintedItem::Image);
-    setOpaquePainting(true);
+    setFlag(QQuickItem::ItemHasContents, true);
     setFlag(QQuickItem::ItemAcceptsInputMethod, false);
     setAcceptedMouseButtons(Qt::LeftButton);
     setActiveFocusOnTab(true);
@@ -352,14 +572,23 @@ void LogViewportItem::setTabController(LogTabController* tab) {
     }
     m_tab = tab;
     m_rowCache.clear();
-    invalidateScrollBlitCache(true);
+    invalidateRowTilePool();
     m_lastGeneration = 0;
+    m_lastSearchRevision = 0;
+    m_lastBackendPtr = nullptr;
+    m_lastInverted = false;
+    m_lastVisibleFileLines.clear();
     clearSelection();
 
     if (m_tab) {
+        const auto initCtx = resolveContext();
+        m_lastSearchRevision = initCtx.searchRevision;
+        m_lastBackendPtr = initCtx.backend.get();
+        m_lastInverted = initCtx.inverted;
         connect(m_tab, &LogTabController::documentReset, this, [this]() {
             m_rowCache.clear();
-            invalidateScrollBlitCache(false);
+            invalidateRowTilePool();
+            m_lastVisibleFileLines.clear();
             m_topLine = 0;
             m_topSubRow = 0;
             m_leftColumn = 0;
@@ -368,20 +597,56 @@ void LogViewportItem::setTabController(LogTabController* tab) {
         });
         connect(m_tab, &LogTabController::snapshotUpdated, this, [this]() { refreshFromTab(); });
         connect(m_tab, &LogTabController::matchSetUpdated, this, [this]() {
-            m_rowCache.clear();
-            invalidateScrollBlitCache(false);
-            refreshFromTab();
+            const auto ctx = resolveContext();
+            const bool queryChanged = (ctx.searchRevision != m_lastSearchRevision) ||
+                                      (ctx.backend.get() != m_lastBackendPtr) ||
+                                      (m_filteredMode && ctx.inverted != m_lastInverted);
+            if (queryChanged) {
+                m_lastSearchRevision = ctx.searchRevision;
+                m_lastBackendPtr = ctx.backend.get();
+                m_lastInverted = ctx.inverted;
+                m_rowCache.clear();
+                invalidateRowTilePool();
+                m_lastVisibleFileLines.clear();
+                refreshFromTab();
+                return;
+            }
+            if (!m_filteredMode) {
+                // Unchanged query on 25 Hz progress snapshot: unfiltered viewport keeps all caches.
+                return;
+            }
+            // Filtered mode: keep decoded row cache intact and re-polish only if visible lines
+            // changed.
+            const qint64 nextTotal = ctx.matchSet ? ctx.matchSet->totalMatches(ctx.inverted) : 0;
+            const bool totalChanged = (nextTotal != m_totalLines);
+            if (totalChanged) {
+                updateTotalLines(nextTotal);
+            }
+            const int cap = visibleRowCapacity();
+            std::vector<qlogg::core::LineNumber> nextVisible;
+            nextVisible.reserve(static_cast<std::size_t>(cap));
+            for (int r = 0; r < cap; ++r) {
+                const qint64 displayRow = m_topLine + static_cast<qint64>(r);
+                if (displayRow < 0 || displayRow >= m_totalLines) {
+                    break;
+                }
+                const auto fl = resolveFileLine(ctx, displayRow);
+                if (fl < 0) {
+                    break;
+                }
+                nextVisible.push_back(fl);
+            }
+            if (totalChanged || nextVisible != m_lastVisibleFileLines) {
+                m_lastVisibleFileLines = std::move(nextVisible);
+                polish();
+            }
         });
-        connect(m_tab, &LogTabController::bookmarksChanged, this, [this]() {
-            ++m_appearanceRevision;
-            invalidateScrollBlitCache(false);
-            update();
-        });
+        connect(m_tab, &LogTabController::bookmarksChanged, this, [this]() { polish(); });
         connect(m_tab, &LogTabController::encodingChanged, this, [this]() {
             m_rowCache.clear();
-            ++m_appearanceRevision;
-            invalidateScrollBlitCache(false);
-            update();
+            ++m_textAppearanceRevision;
+            invalidateRowTilePool();
+            polish();
         });
         connect(m_tab, &LogTabController::activeChanged, this, [this](bool active) {
             if (!active) {
@@ -390,9 +655,9 @@ void LogViewportItem::setTabController(LogTabController* tab) {
         });
         connect(m_tab, &LogTabController::highlighterChanged, this, [this]() {
             m_rowCache.clear();
-            ++m_appearanceRevision;
-            invalidateScrollBlitCache(false);
-            update();
+            ++m_textAppearanceRevision;
+            invalidateRowTilePool();
+            polish();
         });
     }
     emit tabControllerChanged();
@@ -413,7 +678,7 @@ void LogViewportItem::setTopLine(qint64 line) {
     if (m_tab && !m_filteredMode) {
         m_tab->setTopLine(m_topLine);
     }
-    update();
+    polish();
 }
 
 void LogViewportItem::setTopSubRow(int subRow) {
@@ -423,7 +688,7 @@ void LogViewportItem::setTopSubRow(int subRow) {
     }
     m_topSubRow = clamped;
     emit topSubRowChanged();
-    update();
+    polish();
 }
 
 void LogViewportItem::setCursorLine(qint64 line) {
@@ -441,7 +706,7 @@ void LogViewportItem::setCursorLine(qint64 line) {
             m_tab->setCursorLine(fileLine);
         }
     }
-    update();
+    polish();
 }
 
 void LogViewportItem::setLeftColumn(int col) {
@@ -454,7 +719,7 @@ void LogViewportItem::setLeftColumn(int col) {
     if (m_tab && !m_filteredMode) {
         m_tab->setLeftColumn(m_leftColumn);
     }
-    update();
+    polish();
 }
 
 void LogViewportItem::setScrollRatio(double ratio) {
@@ -472,7 +737,7 @@ void LogViewportItem::setScrollRatio(double ratio) {
             m_topSubRow = 0;
             emit topLineChanged();
             emit topSubRowChanged();
-            update();
+            polish();
         }
     }
 }
@@ -485,7 +750,7 @@ void LogViewportItem::setWrapLines(bool wrap) {
     m_topSubRow = 0;
     emit wrapLinesChanged();
     emit topSubRowChanged();
-    update();
+    polish();
 }
 
 void LogViewportItem::setShowGutter(bool show) {
@@ -494,7 +759,7 @@ void LogViewportItem::setShowGutter(bool show) {
     }
     m_showGutter = show;
     emit showGutterChanged();
-    update();
+    polish();
 }
 
 void LogViewportItem::setFilteredMode(bool filtered) {
@@ -503,6 +768,8 @@ void LogViewportItem::setFilteredMode(bool filtered) {
     }
     m_filteredMode = filtered;
     m_rowCache.clear();
+    m_lastVisibleFileLines.clear();
+    invalidateRowTilePool();
     emit filteredModeChanged();
     refreshFromTab();
 }
@@ -515,7 +782,7 @@ void LogViewportItem::setMonoFontSizePx(int px) {
     m_monoFontSizePx = clamped;
     recomputeMetrics();
     emit appearanceChanged();
-    update();
+    polish();
 }
 
 void LogViewportItem::setFontFamily(const QString& family) {
@@ -525,34 +792,46 @@ void LogViewportItem::setFontFamily(const QString& family) {
     m_fontFamily = family;
     recomputeMetrics();
     emit appearanceChanged();
-    update();
+    polish();
 }
 
-#define QLOGG_COLOR_SETTER(Name, Member)                                                           \
+// Overlay color setters do NOT bump m_textAppearanceRevision or invalidate row text tiles.
+#define QLOGG_OVERLAY_COLOR_SETTER(Name, Member)                                                   \
     void LogViewportItem::set##Name(const QColor& c) {                                             \
         if (Member == c) {                                                                         \
             return;                                                                                \
         }                                                                                          \
         Member = c;                                                                                \
-        ++m_appearanceRevision;                                                                    \
-        invalidateScrollBlitCache(false);                                                          \
         emit appearanceChanged();                                                                  \
-        update();                                                                                  \
+        polish();                                                                                  \
     }
 
-QLOGG_COLOR_SETTER(BackgroundColor, m_bgColor)
-QLOGG_COLOR_SETTER(TextColor, m_textColor)
-QLOGG_COLOR_SETTER(SecondaryTextColor, m_secondaryTextColor)
-QLOGG_COLOR_SETTER(GutterBgColor, m_gutterBgColor)
-QLOGG_COLOR_SETTER(GutterTextColor, m_gutterTextColor)
-QLOGG_COLOR_SETTER(OutlineColor, m_outlineColor)
-QLOGG_COLOR_SETTER(SelectionBgColor, m_selectionBgColor)
-QLOGG_COLOR_SETTER(CursorLineBgColor, m_cursorLineBgColor)
-QLOGG_COLOR_SETTER(MatchHighlightBg, m_matchHighlightBg)
-QLOGG_COLOR_SETTER(MatchHighlightFg, m_matchHighlightFg)
-QLOGG_COLOR_SETTER(BookmarkColor, m_bookmarkColor)
+// Text/pill color setters bump m_textAppearanceRevision so row tiles rebuild once in updatePolish.
+#define QLOGG_TEXT_COLOR_SETTER(Name, Member)                                                      \
+    void LogViewportItem::set##Name(const QColor& c) {                                             \
+        if (Member == c) {                                                                         \
+            return;                                                                                \
+        }                                                                                          \
+        Member = c;                                                                                \
+        ++m_textAppearanceRevision;                                                                \
+        emit appearanceChanged();                                                                  \
+        polish();                                                                                  \
+    }
 
-#undef QLOGG_COLOR_SETTER
+QLOGG_OVERLAY_COLOR_SETTER(BackgroundColor, m_bgColor)
+QLOGG_TEXT_COLOR_SETTER(TextColor, m_textColor)
+QLOGG_TEXT_COLOR_SETTER(SecondaryTextColor, m_secondaryTextColor)
+QLOGG_OVERLAY_COLOR_SETTER(GutterBgColor, m_gutterBgColor)
+QLOGG_TEXT_COLOR_SETTER(GutterTextColor, m_gutterTextColor)
+QLOGG_OVERLAY_COLOR_SETTER(OutlineColor, m_outlineColor)
+QLOGG_OVERLAY_COLOR_SETTER(SelectionBgColor, m_selectionBgColor)
+QLOGG_OVERLAY_COLOR_SETTER(CursorLineBgColor, m_cursorLineBgColor)
+QLOGG_TEXT_COLOR_SETTER(MatchHighlightBg, m_matchHighlightBg)
+QLOGG_TEXT_COLOR_SETTER(MatchHighlightFg, m_matchHighlightFg)
+QLOGG_OVERLAY_COLOR_SETTER(BookmarkColor, m_bookmarkColor)
+
+#undef QLOGG_OVERLAY_COLOR_SETTER
+#undef QLOGG_TEXT_COLOR_SETTER
 
 void LogViewportItem::recomputeMetrics() {
     m_monoFont = QFont(m_fontFamily);
@@ -560,8 +839,22 @@ void LogViewportItem::recomputeMetrics() {
     m_monoFont.setStyleHint(QFont::Monospace);
     const QFontMetricsF fm(m_monoFont);
     m_cellWidth = std::max(4.0, fm.horizontalAdvance(QLatin1Char('M')));
-    m_rowHeight = std::max(14.0, std::ceil(fm.height()) + 4.0);
-    m_ascent = std::ceil(fm.ascent()) + 2.0;
+    m_baseRowHeight = std::max(14.0, std::ceil(fm.height()) + 4.0);
+    m_baseAscent = std::ceil(fm.ascent()) + 2.0;
+    syncRowMetricsForScale(effectiveScaleForItem());
+}
+
+double LogViewportItem::effectiveScaleForItem() const noexcept {
+    const double winDpr = window() ? window()->effectiveDevicePixelRatio() : 1.0;
+    const double itemScale = (scale() > 0.01) ? scale() : 1.0;
+    return std::max(1.0, winDpr * itemScale);
+}
+
+void LogViewportItem::syncRowMetricsForScale(double effectiveScale) {
+    const double clampedScale = std::max(1.0, effectiveScale);
+    m_rowHeightPx = std::max(1, static_cast<int>(std::ceil(m_baseRowHeight * clampedScale)));
+    m_rowHeight = static_cast<double>(m_rowHeightPx) / clampedScale;
+    m_ascent = std::min(m_baseAscent, m_rowHeight);
 }
 
 int LogViewportItem::gutterWidthPx() const noexcept {
@@ -633,6 +926,7 @@ LogViewportItem::ActiveContext LogViewportItem::resolveContext() const {
         ctx.backend = m_tab->activeSearchBackend();
         ctx.decoder = m_tab->textDecoder();
         ctx.highlighter = m_tab->highlighterEngine();
+        ctx.searchRevision = m_tab->searchRevision();
         // Defensive null check on SearchController* accessor.
         // cppcheck-suppress knownConditionTrueFalse
         ctx.inverted = m_tab->search() && m_tab->search()->invertMatch();
@@ -667,7 +961,7 @@ void LogViewportItem::refreshFromTab() {
     const auto ctx = resolveContext();
     if (m_virtualTotalLinesOverride >= 0) {
         updateTotalLines(m_virtualTotalLinesOverride);
-        update();
+        polish();
         return;
     }
     if (m_filteredMode) {
@@ -675,13 +969,14 @@ void LogViewportItem::refreshFromTab() {
     } else if (ctx.snapshot) {
         if (ctx.snapshot->generation != m_lastGeneration) {
             m_rowCache.clear();
+            invalidateRowTilePool();
             m_lastGeneration = ctx.snapshot->generation;
         }
         updateTotalLines(ctx.snapshot->totalLines);
     } else {
         updateTotalLines(0);
     }
-    update();
+    polish();
 }
 
 void LogViewportItem::setDirectSource(std::shared_ptr<qlogg::core::IByteSource> source,
@@ -694,8 +989,11 @@ void LogViewportItem::setDirectSource(std::shared_ptr<qlogg::core::IByteSource> 
     m_directSnapshot = std::move(snapshot);
     m_directMatchSet = std::move(matchSet);
     m_directBackend = std::move(backend);
+    m_lastSearchRevision = 0;
+    m_lastBackendPtr = m_directBackend.get();
+    m_lastVisibleFileLines.clear();
     m_rowCache.clear();
-    invalidateScrollBlitCache(false);
+    invalidateRowTilePool();
     refreshFromTab();
 }
 
@@ -703,15 +1001,15 @@ void LogViewportItem::setDirectHighlighter(
     std::shared_ptr<const qlogg::core::HighlighterEngine> highlighter) {
     m_directHighlighter = std::move(highlighter);
     m_rowCache.clear();
-    ++m_appearanceRevision;
-    invalidateScrollBlitCache(false);
-    update();
+    ++m_textAppearanceRevision;
+    invalidateRowTilePool();
+    polish();
 }
 
 void LogViewportItem::setVirtualTotalLinesForTesting(qint64 total) {
     m_virtualTotalLinesOverride = total;
     updateTotalLines(std::max<qint64>(0, total));
-    update();
+    polish();
 }
 
 void LogViewportItem::setSelectionForTesting(TextPosition anchor, TextPosition active) {
@@ -719,21 +1017,40 @@ void LogViewportItem::setSelectionForTesting(TextPosition anchor, TextPosition a
     m_selActive = active;
     m_hasSelection = (anchor != active);
     emit selectionChanged();
-    update();
+    polish();
 }
 
 void LogViewportItem::clearRowCache() {
     m_rowCache.clear();
-    invalidateScrollBlitCache(true);
+    invalidateRowTilePool();
+    m_lastVisibleFileLines.clear();
 }
 
-void LogViewportItem::invalidateScrollBlitCache(bool releaseBuffer) {
-    m_blitValid = false;
-    m_blitTopLine = -1;
-    m_blitTopSubRow = -1;
-    m_blitRowWindowed.clear();
-    if (releaseBuffer) {
-        m_scrollBlitCache = QImage();
+void LogViewportItem::invalidateRowTilePool() {
+    m_rowTiles.clear();
+    m_rowTileLru.clear();
+    m_rowTileBytes = 0;
+    m_pendingEvictedTileIds.clear();
+    m_tilePoolValid = false;
+    ++m_tilePoolGeneration;
+    m_cursorGutterFileLine = -1;
+    m_cursorGutterImage = QImage();
+    m_cursorGutterTileId = 0;
+}
+
+void LogViewportItem::evictRowTilesIfNeeded() {
+    while ((m_rowTiles.size() > kMaxPooledRowTiles || m_rowTileBytes > kMaxPooledTileBytes) &&
+           !m_rowTileLru.empty()) {
+        const RowTileKey oldest = m_rowTileLru.back();
+        m_rowTileLru.pop_back();
+        auto it = m_rowTiles.find(oldest);
+        if (it != m_rowTiles.end()) {
+            m_rowTileBytes = (m_rowTileBytes >= it->second.first.imageBytes)
+                                 ? (m_rowTileBytes - it->second.first.imageBytes)
+                                 : 0;
+            m_pendingEvictedTileIds.push_back(it->second.first.tileId);
+            m_rowTiles.erase(it);
+        }
     }
 }
 
@@ -764,39 +1081,22 @@ LogViewportItem::readRawLineSlice(const ActiveContext& ctx, qlogg::core::LineNum
         return {};
     }
 
-    auto [startByte, endByte] = ctx.indexer->lineByteRange(*ctx.snapshot, fileLine);
-    if (endByte <= startByte) {
+    auto readRes =
+        ctx.indexer->readLineRaw(*ctx.snapshot, fileLine, windowStartByte, windowMaxBytes);
+    fullRawBytesOut = readRes.fullRawBytes;
+    truncatedToWindowOut = readRes.truncatedToWindow;
+    if (readRes.bytes.empty()) {
         return {};
     }
-    std::uint64_t rawLen = endByte - startByte;
-    fullRawBytesOut = static_cast<std::size_t>(rawLen);
-
-    std::uint64_t readStart = startByte;
-    std::uint64_t readLen = rawLen;
-
-    if (rawLen > qlogg::core::kStage2FullLineMaxBytes && windowMaxBytes > 0) {
-        truncatedToWindowOut = true;
-        const std::uint64_t clampedStart = std::min<std::uint64_t>(windowStartByte, rawLen);
-        readStart = startByte + clampedStart;
-        readLen = std::min<std::uint64_t>(windowMaxBytes, rawLen - clampedStart);
-    }
-
-    std::vector<std::byte> rawBuf(static_cast<std::size_t>(readLen));
-    auto res = ctx.source->readSpan(readStart, rawBuf);
-    if (!qlogg::core::isOk(res)) {
-        return {};
-    }
-    const std::size_t got = std::get<std::size_t>(res);
-    rawBuf.resize(got);
 
     // Strip trailing LF (and single trailing CR on CRLF lines)
-    std::size_t effective = got;
+    std::size_t effective = readRes.bytes.size();
     if (!truncatedToWindowOut) {
         if (ctx.snapshot->framing == qlogg::core::FramingClass::AsciiSuperset) {
-            if (effective > 0 && static_cast<char>(rawBuf[effective - 1]) == '\n') {
+            if (effective > 0 && static_cast<char>(readRes.bytes[effective - 1]) == '\n') {
                 --effective;
             }
-            if (effective > 0 && static_cast<char>(rawBuf[effective - 1]) == '\r') {
+            if (effective > 0 && static_cast<char>(readRes.bytes[effective - 1]) == '\r') {
                 --effective;
             }
         }
@@ -805,10 +1105,10 @@ LogViewportItem::readRawLineSlice(const ActiveContext& ctx, qlogg::core::LineNum
     std::string utf8;
     qlogg::core::DecodeState state;
     auto decRes = ctx.decoder->decodeChunkToUtf8(
-        ctx.snapshot->encoding, std::span<const std::byte>(rawBuf.data(), effective), true, state,
-        utf8, nullptr);
+        ctx.snapshot->encoding, std::span<const std::byte>(readRes.bytes.data(), effective), true,
+        state, utf8, nullptr);
     if (!qlogg::core::isOk(decRes)) {
-        utf8.assign(reinterpret_cast<const char*>(rawBuf.data()), effective);
+        utf8.assign(reinterpret_cast<const char*>(readRes.bytes.data()), effective);
     }
     return utf8;
 }
@@ -866,6 +1166,10 @@ const ViewportRowCache::RowEntry* LogViewportItem::fetchRow(const ActiveContext&
         }
     }
 
+    if (entry.hasSpans && !utf8.empty()) {
+        buildResolvedSpans(entry.spans, utf8.size(), entry.resolvedSpans);
+    }
+
     // Lazily populate utf8ToRawOffsetMap only for rows with active spans or pointer selection.
     if ((needOffsetMap || entry.hasSpans) && !utf8.empty() &&
         ctx.snapshot->encoding == qlogg::core::EncodingId::Utf8) {
@@ -880,398 +1184,27 @@ const ViewportRowCache::RowEntry* LogViewportItem::fetchRow(const ActiveContext&
     return m_rowCache.insert(std::move(entry));
 }
 
-void LogViewportItem::paintUnwrappedRowRange(QPainter* painter, const ActiveContext& ctx, double w,
-                                             double h, int gutterW, int startVisualRow,
-                                             int endVisualRow) {
-    if (!painter || endVisualRow <= startVisualRow) {
-        return;
-    }
-
-    const int maxRows = visibleRowCapacity();
-    const double bandTop = static_cast<double>(startVisualRow) * m_rowHeight;
-    const double bandBottom = (endVisualRow >= maxRows)
-                                  ? h
-                                  : std::min(h, static_cast<double>(endVisualRow) * m_rowHeight);
-    const double bandH = bandBottom - bandTop;
-    if (bandH > 0.0) {
-        painter->fillRect(QRectF(0.0, bandTop, w, bandH), m_bgColor);
-        if (gutterW > 0) {
-            painter->fillRect(QRectF(0.0, bandTop, static_cast<double>(gutterW), bandH),
-                              m_gutterBgColor);
-            painter->setPen(m_outlineColor);
-            painter->drawLine(QPointF(static_cast<double>(gutterW) - 0.5, bandTop),
-                              QPointF(static_cast<double>(gutterW) - 0.5, bandBottom));
-        }
-    }
-
-    const double textX = static_cast<double>(gutterW) + 8.0;
-    const TextPosition selStart =
-        m_hasSelection ? std::min(m_selAnchor, m_selActive) : TextPosition{};
-    const TextPosition selEnd =
-        m_hasSelection ? std::max(m_selAnchor, m_selActive) : TextPosition{};
-    const auto marks = m_tab ? m_tab->lineMarks() : nullptr;
-
-    if (static_cast<int>(m_blitRowWindowed.size()) < maxRows) {
-        m_blitRowWindowed.resize(static_cast<std::size_t>(maxRows), false);
-    }
-
-    for (int visualRow = startVisualRow; visualRow < endVisualRow && visualRow < maxRows;
-         ++visualRow) {
-        const qint64 displayRow = m_topLine + static_cast<qint64>(visualRow);
-        if (displayRow < 0 || displayRow >= m_totalLines) {
-            m_blitRowWindowed[static_cast<std::size_t>(visualRow)] = false;
-            continue;
-        }
-        const auto fileLine = resolveFileLine(ctx, displayRow);
-        if (fileLine < 0) {
-            m_blitRowWindowed[static_cast<std::size_t>(visualRow)] = false;
-            continue;
-        }
-
-        const bool isRowSelected =
-            m_hasSelection && fileLine >= selStart.line && fileLine <= selEnd.line;
-        const auto* row = fetchRow(ctx, fileLine, isRowSelected);
-        const double y = static_cast<double>(visualRow) * m_rowHeight;
-
-        if (!row) {
-            m_blitRowWindowed[static_cast<std::size_t>(visualRow)] = false;
-            if (displayRow == m_cursorLine) {
-                painter->fillRect(QRectF(gutterW, y, w - gutterW, m_rowHeight),
-                                  m_cursorLineBgColor);
-            }
-            if (gutterW > 0) {
-                painter->setPen(m_gutterTextColor);
-                painter->drawText(QRectF(6.0, y, gutterW - 14.0, m_rowHeight),
-                                  Qt::AlignRight | Qt::AlignVCenter, QString::number(fileLine + 1));
-            }
-            continue;
-        }
-
-        m_blitRowWindowed[static_cast<std::size_t>(visualRow)] = row->windowedFallback;
-
-        if (displayRow == m_cursorLine) {
-            painter->fillRect(QRectF(gutterW, y, w - gutterW, m_rowHeight), m_cursorLineBgColor);
-        }
-
-        if (gutterW > 0) {
-            if (marks && marks->contains(fileLine)) {
-                painter->fillRect(QRectF(2.0, y + 3.0, 4.0, m_rowHeight - 6.0), m_bookmarkColor);
-            }
-            painter->setPen(displayRow == m_cursorLine ? m_textColor : m_gutterTextColor);
-            painter->drawText(QRectF(8.0, y, gutterW - 16.0, m_rowHeight),
-                              Qt::AlignRight | Qt::AlignVCenter, QString::number(fileLine + 1));
-        }
-
-        paintRowText(painter, *row, 0U, row->utf8Text.size(), textX, y + m_ascent, m_cellWidth,
-                     m_rowHeight, isRowSelected, fileLine, selStart, selEnd);
-    }
-}
-
-bool LogViewportItem::paintWrappedFull(QPainter* painter, const ActiveContext& ctx, double w,
-                                       double h, int gutterW) {
-    painter->fillRect(QRectF(0.0, 0.0, w, h), m_bgColor);
-    if (gutterW > 0) {
-        painter->fillRect(QRectF(0.0, 0.0, gutterW, h), m_gutterBgColor);
-        painter->setPen(m_outlineColor);
-        painter->drawLine(QPointF(static_cast<double>(gutterW) - 0.5, 0.0),
-                          QPointF(static_cast<double>(gutterW) - 0.5, h));
-    }
-
-    const int maxRows = visibleRowCapacity();
-    const int textCols = visibleTextColumns();
-    const double textX = static_cast<double>(gutterW) + 8.0;
-    bool anyWindowed = false;
-
-    const TextPosition selStart =
-        m_hasSelection ? std::min(m_selAnchor, m_selActive) : TextPosition{};
-    const TextPosition selEnd =
-        m_hasSelection ? std::max(m_selAnchor, m_selActive) : TextPosition{};
-    const auto marks = m_tab ? m_tab->lineMarks() : nullptr;
-
-    int visualRow = 0;
-    qint64 displayRow = m_topLine;
-    int subRowSkip = m_topSubRow;
-
-    while (visualRow < maxRows && displayRow < m_totalLines) {
-        const auto fileLine = resolveFileLine(ctx, displayRow);
-        if (fileLine < 0) {
-            break;
-        }
-
-        const bool isRowSelected =
-            m_hasSelection && fileLine >= selStart.line && fileLine <= selEnd.line;
-        const auto* row = fetchRow(ctx, fileLine, isRowSelected);
-
-        if (!row) {
-            const double y = static_cast<double>(visualRow) * m_rowHeight;
-            if (displayRow == m_cursorLine) {
-                painter->fillRect(QRectF(gutterW, y, w - gutterW, m_rowHeight),
-                                  m_cursorLineBgColor);
-            }
-            if (gutterW > 0) {
-                painter->setPen(m_gutterTextColor);
-                painter->drawText(QRectF(6.0, y, gutterW - 14.0, m_rowHeight),
-                                  Qt::AlignRight | Qt::AlignVCenter, QString::number(fileLine + 1));
-            }
-            ++visualRow;
-            ++displayRow;
-            subRowSkip = 0;
-            continue;
-        }
-
-        if (row->windowedFallback) {
-            anyWindowed = true;
-        }
-
-        const std::vector<std::size_t> breaks = computeWrapBreaks(row->utf8Text, textCols);
-        for (std::size_t b = 0; b < breaks.size() && visualRow < maxRows; ++b) {
-            if (subRowSkip > 0) {
-                --subRowSkip;
-                continue;
-            }
-            const double y = static_cast<double>(visualRow) * m_rowHeight;
-            const std::size_t byteStart = breaks[b];
-            const std::size_t byteEnd =
-                (b + 1 < breaks.size()) ? breaks[b + 1] : row->utf8Text.size();
-
-            if (displayRow == m_cursorLine) {
-                painter->fillRect(QRectF(gutterW, y, w - gutterW, m_rowHeight),
-                                  m_cursorLineBgColor);
-            }
-
-            if (gutterW > 0 && b == 0) {
-                if (marks && marks->contains(fileLine)) {
-                    painter->fillRect(QRectF(2.0, y + 3.0, 4.0, m_rowHeight - 6.0),
-                                      m_bookmarkColor);
-                }
-                painter->setPen(displayRow == m_cursorLine ? m_textColor : m_gutterTextColor);
-                painter->drawText(QRectF(8.0, y, gutterW - 16.0, m_rowHeight),
-                                  Qt::AlignRight | Qt::AlignVCenter, QString::number(fileLine + 1));
-            }
-
-            paintRowText(painter, *row, byteStart, byteEnd, textX, y + m_ascent, m_cellWidth,
-                         m_rowHeight, isRowSelected, fileLine, selStart, selEnd);
-            ++visualRow;
-        }
-
-        ++displayRow;
-        subRowSkip = 0;
-    }
-
-    return anyWindowed;
-}
-
-void LogViewportItem::paint(QPainter* painter) {
-    if (!painter) {
-        return;
-    }
-    const double w = width();
-    const double h = height();
-    if (w <= 0.0 || h <= 0.0) {
-        return;
-    }
-
-    const auto ctx = resolveContext();
-    const int gutterW = gutterWidthPx();
-
-    const double devDpr = painter->device() ? painter->device()->devicePixelRatio() : 1.0;
-    const double xformScale = std::hypot(painter->transform().m11(), painter->transform().m12());
-    const double effectiveScale = std::max(1.0, devDpr * (xformScale > 0.01 ? xformScale : 1.0));
-    const int pixelW = std::max(1, static_cast<int>(std::llround(w * effectiveScale)));
-    const int pixelH = std::max(1, static_cast<int>(std::llround(h * effectiveScale)));
-    const QSize pixelSize(pixelW, pixelH);
-
-    ScrollBlitKey key;
-    key.pixelSize = pixelSize;
-    key.dprMilli = static_cast<int>(std::llround(effectiveScale * 1000.0));
-    key.totalLines = m_totalLines;
-    key.leftColumn = m_leftColumn;
-    key.wrapLines = m_wrapLines;
-    key.showGutter = m_showGutter;
-    key.filteredMode = m_filteredMode;
-    key.snapshotGeneration = ctx.snapshot ? ctx.snapshot->generation : 0;
-    key.snapshotEpoch = ctx.snapshot ? ctx.snapshot->epoch : 0;
-    key.matchSetPtr = ctx.matchSet.get();
-    key.inverted = ctx.inverted;
-    key.backendPtr = ctx.backend.get();
-    key.highlighterPtr = ctx.highlighter.get();
-    key.cursorLine = m_cursorLine;
-    key.hasSelection = m_hasSelection;
-    key.selAnchor = m_selAnchor;
-    key.selActive = m_selActive;
-    key.monoFontSizePx = m_monoFontSizePx;
-    key.fontFamily = m_fontFamily;
-    key.appearanceRevision = m_appearanceRevision;
-
-    if (m_scrollBlitCache.size() != pixelSize ||
-        m_scrollBlitCache.format() != QImage::Format_ARGB32_Premultiplied) {
-        m_scrollBlitCache = QImage(pixelSize, QImage::Format_ARGB32_Premultiplied);
-        m_blitValid = false;
-    }
-    if (!qFuzzyCompare(m_scrollBlitCache.devicePixelRatio(), effectiveScale)) {
-        m_scrollBlitCache.setDevicePixelRatio(effectiveScale);
-        m_blitValid = false;
-    }
-
-    bool handled = false;
-    if (m_blitValid && key == m_blitKey) {
-        if (m_topLine == m_blitTopLine && m_topSubRow == m_blitTopSubRow) {
-            setWindowedFallback(m_blitAnyWindowed);
-            handled = true;
-        } else if (!m_wrapLines && m_totalLines > 0 && m_topSubRow == 0) {
-            const qint64 deltaLines = m_topLine - m_blitTopLine;
-            const double rowHeightScaled = m_rowHeight * effectiveScale;
-            const bool exactRowPx = std::abs(rowHeightScaled - std::round(rowHeightScaled)) < 1e-4;
-            const int rowHeightPx = static_cast<int>(std::llround(rowHeightScaled));
-            const int maxRows = visibleRowCapacity();
-            const int completeRows = (rowHeightPx > 0) ? (pixelH / rowHeightPx) : 0;
-
-            if (exactRowPx && rowHeightPx > 0 && deltaLines != 0 &&
-                std::abs(deltaLines) < completeRows) {
-                uchar* bits = m_scrollBlitCache.bits();
-                const auto bpl = static_cast<std::size_t>(m_scrollBlitCache.bytesPerLine());
-                const int absDelta = static_cast<int>(std::abs(deltaLines));
-                const int shiftPx = absDelta * rowHeightPx;
-
-                if (static_cast<int>(m_blitRowWindowed.size()) < maxRows) {
-                    m_blitRowWindowed.resize(static_cast<std::size_t>(maxRows), false);
-                }
-
-                int dirtyStart = 0;
-                int dirtyEnd = 0;
-                if (deltaLines > 0) {
-                    const int preservedRows = completeRows - absDelta;
-                    const int copyPx = preservedRows * rowHeightPx;
-                    std::memmove(bits, bits + static_cast<std::size_t>(shiftPx) * bpl,
-                                 static_cast<std::size_t>(copyPx) * bpl);
-                    for (int r = 0; r < preservedRows; ++r) {
-                        m_blitRowWindowed[static_cast<std::size_t>(r)] =
-                            m_blitRowWindowed[static_cast<std::size_t>(r + absDelta)];
-                    }
-                    dirtyStart = preservedRows;
-                    dirtyEnd = maxRows;
-                } else {
-                    const int copyPx = pixelH - shiftPx;
-                    std::memmove(bits + static_cast<std::size_t>(shiftPx) * bpl, bits,
-                                 static_cast<std::size_t>(copyPx) * bpl);
-                    for (int r = maxRows - 1; r >= absDelta; --r) {
-                        m_blitRowWindowed[static_cast<std::size_t>(r)] =
-                            m_blitRowWindowed[static_cast<std::size_t>(r - absDelta)];
-                    }
-                    dirtyStart = 0;
-                    dirtyEnd = absDelta;
-                }
-
-                QPainter cachePainter(&m_scrollBlitCache);
-                cachePainter.setFont(m_monoFont);
-                paintUnwrappedRowRange(&cachePainter, ctx, w, h, gutterW, dirtyStart, dirtyEnd);
-                cachePainter.end();
-                m_blitTopLine = m_topLine;
-                m_blitTopSubRow = m_topSubRow;
-                m_blitAnyWindowed = std::any_of(m_blitRowWindowed.begin(), m_blitRowWindowed.end(),
-                                                [](bool b) { return b; });
-                setWindowedFallback(m_blitAnyWindowed);
-                handled = true;
-            }
-        }
-    }
-
-    if (!handled) {
-        QPainter cachePainter(&m_scrollBlitCache);
-        cachePainter.setFont(m_monoFont);
-        if (m_totalLines <= 0) {
-            cachePainter.fillRect(QRectF(0.0, 0.0, w, h), m_bgColor);
-            if (gutterW > 0) {
-                cachePainter.fillRect(QRectF(0.0, 0.0, gutterW, h), m_gutterBgColor);
-                cachePainter.setPen(m_outlineColor);
-                cachePainter.drawLine(QPointF(static_cast<double>(gutterW) - 0.5, 0.0),
-                                      QPointF(static_cast<double>(gutterW) - 0.5, h));
-            }
-            m_blitRowWindowed.clear();
-            m_blitAnyWindowed = false;
-        } else if (!m_wrapLines) {
-            const int maxRows = visibleRowCapacity();
-            m_blitRowWindowed.assign(static_cast<std::size_t>(maxRows), false);
-            paintUnwrappedRowRange(&cachePainter, ctx, w, h, gutterW, 0, maxRows);
-            m_blitAnyWindowed = std::any_of(m_blitRowWindowed.begin(), m_blitRowWindowed.end(),
-                                            [](bool b) { return b; });
-        } else {
-            m_blitRowWindowed.clear();
-            m_blitAnyWindowed = paintWrappedFull(&cachePainter, ctx, w, h, gutterW);
-        }
-        cachePainter.end();
-
-        m_blitKey = key;
-        m_blitTopLine = m_topLine;
-        m_blitTopSubRow = m_topSubRow;
-        m_blitValid = true;
-        setWindowedFallback(m_blitAnyWindowed);
-    }
-
-    painter->save();
-    painter->setCompositionMode(QPainter::CompositionMode_Source);
-    painter->drawImage(QPointF(0.0, 0.0), m_scrollBlitCache);
-    painter->restore();
-}
-
-void LogViewportItem::paintRowText(QPainter* painter, const ViewportRowCache::RowEntry& row,
-                                   std::size_t byteStart, std::size_t byteEnd, double textX,
-                                   double baselineY, double cellW, double rowH, bool isSelectedRow,
-                                   qlogg::core::LineNumber fileLine, const TextPosition& selStart,
-                                   const TextPosition& selEnd) {
+double LogViewportItem::paintRowText(QPainter* painter, const ViewportRowCache::RowEntry& row,
+                                     std::size_t byteStart, std::size_t byteEnd, double textX,
+                                     double baselineY, double cellW, double rowH) {
     const double rowTop = baselineY - m_ascent;
     const int textCols = visibleTextColumns();
     const std::int64_t skipCols = m_wrapLines ? 0 : static_cast<std::int64_t>(m_leftColumn);
 
     const std::string_view text = row.utf8Text;
     const QColor baseFg = (row.baseFgRgba != 0U) ? QColor::fromRgba(row.baseFgRgba) : m_textColor;
+    const auto& spans = row.resolvedSpans;
 
-    // WholeLine highlighter base background (painted beneath selection and spans).
-    if (row.baseBgRgba != 0U) {
-        painter->fillRect(QRectF(textX, rowTop, static_cast<double>(textCols + 2) * cellW, rowH),
-                          QColor::fromRgba(row.baseBgRgba));
-    }
-    // Selection highlight band
-    if (isSelectedRow) {
-        const std::int64_t sColByte = (fileLine == selStart.line) ? selStart.utf8ByteCol : 0;
-        const std::int64_t eColByte =
-            (fileLine == selEnd.line) ? selEnd.utf8ByteCol : static_cast<std::int64_t>(byteEnd);
-        std::int64_t col = 0;
-        std::size_t pos = byteStart;
-        double selLeftX = -1.0;
-        double selRightX = -1.0;
-        while (pos < byteEnd) {
-            std::size_t len = 0;
-            const char32_t cp = nextUtf8CodePoint(text, pos, len);
-            if (len == 0) {
-                break;
-            }
-            const std::int64_t nextCol = advanceColumn(col, cp);
-            if (static_cast<std::int64_t>(pos) >= sColByte &&
-                static_cast<std::int64_t>(pos) < eColByte) {
-                const double x0 =
-                    textX + static_cast<double>(std::max<std::int64_t>(0, col - skipCols)) * cellW;
-                const double x1 =
-                    textX +
-                    static_cast<double>(std::max<std::int64_t>(0, nextCol - skipCols)) * cellW;
-                if (selLeftX < 0.0) {
-                    selLeftX = x0;
-                }
-                selRightX = x1;
-            }
-            col = nextCol;
-            pos += len;
-        }
-        if (selRightX > selLeftX && selLeftX >= 0.0) {
-            painter->fillRect(QRectF(selLeftX, rowTop, selRightX - selLeftX, rowH),
-                              m_selectionBgColor);
-        }
-    }
-
-    // Draw visible glyph segments (with Stage 2 highlight/search spans)
+    double maxRightX = textX;
     std::int64_t col = 0;
     std::size_t pos = byteStart;
+    std::size_t spanIdx = 0;
+    while (spanIdx < spans.size() && spans[spanIdx].endByte <= pos) {
+        ++spanIdx;
+    }
+
     std::string run;
+    run.reserve(256);
     double runStartX = textX;
     bool runHasSpan = false;
     QColor runBg;
@@ -1281,17 +1214,104 @@ void LogViewportItem::paintRowText(QPainter* painter, const ViewportRowCache::Ro
         if (run.empty()) {
             return;
         }
-        const QString qStr = QString::fromUtf8(run.data(), static_cast<qsizetype>(run.size()));
+        const double runEndX = textX + static_cast<double>(col - skipCols) * cellW;
         if (runHasSpan && runBg.alpha() > 0) {
-            const double runW = static_cast<double>(col - skipCols) * cellW - (runStartX - textX);
-            painter->fillRect(QRectF(runStartX, rowTop, std::max(0.0, runW), rowH), runBg);
+            painter->fillRect(QRectF(runStartX, rowTop, std::max(0.0, runEndX - runStartX), rowH),
+                              runBg);
         }
+        const QString qStr = QString::fromUtf8(run.data(), static_cast<qsizetype>(run.size()));
         painter->setPen(runFg);
         painter->drawText(QPointF(runStartX, baselineY), qStr);
+        maxRightX = std::max(maxRightX, runEndX);
         run.clear();
     };
 
     while (pos < byteEnd) {
+        const std::int64_t remainingCols =
+            static_cast<std::int64_t>(textCols + 2) - (col - skipCols);
+        if (remainingCols <= 0) {
+            break;
+        }
+
+        while (spanIdx < spans.size() && spans[spanIdx].endByte <= pos) {
+            ++spanIdx;
+        }
+
+        bool hasSpan = false;
+        QColor fg = baseFg;
+        QColor bg;
+        std::size_t styleEnd = byteEnd;
+        if (spanIdx < spans.size()) {
+            const auto& sp = spans[spanIdx];
+            if (pos >= sp.startByte && pos < sp.endByte) {
+                hasSpan = true;
+                styleEnd = std::min<std::size_t>(byteEnd, sp.endByte);
+                if (sp.isSearchMatch) {
+                    bg = m_matchHighlightBg;
+                    fg = m_matchHighlightFg;
+                } else {
+                    if (sp.bgRgba != 0U) {
+                        bg = QColor::fromRgba(sp.bgRgba);
+                    }
+                    if (sp.fgRgba != 0U) {
+                        fg = QColor::fromRgba(sp.fgRgba);
+                    }
+                }
+            } else {
+                styleEnd = std::min<std::size_t>(byteEnd, sp.startByte);
+            }
+        }
+
+        // Fast path for contiguous plain ASCII runs without tabs or non-ASCII bytes.
+        const auto ch = static_cast<std::uint8_t>(text[pos]);
+        if (ch >= 0x20U && ch < 0x7FU) {
+            std::size_t runEnd = pos + 1U;
+            while (runEnd < styleEnd) {
+                const auto b = static_cast<std::uint8_t>(text[runEnd]);
+                if (b < 0x20U || b >= 0x7FU) {
+                    break;
+                }
+                ++runEnd;
+            }
+            const std::size_t chunkLen = runEnd - pos;
+            const std::int64_t nextCol = col + static_cast<std::int64_t>(chunkLen);
+            if (nextCol <= skipCols) {
+                col = nextCol;
+                pos = runEnd;
+                continue;
+            }
+            std::size_t visStart = pos;
+            if (col < skipCols) {
+                visStart += static_cast<std::size_t>(skipCols - col);
+                col = skipCols;
+            }
+            const std::size_t maxChars = static_cast<std::size_t>(
+                static_cast<std::int64_t>(textCols + 2) - (col - skipCols));
+            const std::size_t visLen = std::min(runEnd - visStart, maxChars);
+            if (visLen > 0) {
+                if (run.empty()) {
+                    runStartX = textX + static_cast<double>(col - skipCols) * cellW;
+                    runHasSpan = hasSpan;
+                    runBg = bg;
+                    runFg = fg;
+                } else if (hasSpan != runHasSpan || bg != runBg || fg != runFg) {
+                    flushRun();
+                    runStartX = textX + static_cast<double>(col - skipCols) * cellW;
+                    runHasSpan = hasSpan;
+                    runBg = bg;
+                    runFg = fg;
+                }
+                run.append(text.data() + visStart, visLen);
+                col += static_cast<std::int64_t>(visLen);
+                pos = visStart + visLen;
+                if (pos < runEnd) {
+                    break; // Hit right edge of viewport
+                }
+                continue;
+            }
+        }
+
+        // General UTF-8 / tab / control / wide code-point path.
         std::size_t len = 0;
         const char32_t cp = nextUtf8CodePoint(text, pos, len);
         if (len == 0) {
@@ -1305,27 +1325,6 @@ void LogViewportItem::paintRowText(QPainter* painter, const ViewportRowCache::Ro
         }
         if (col - skipCols >= textCols + 2) {
             break;
-        }
-
-        // Check active spans covering byte pos
-        bool hasSpan = false;
-        QColor fg = baseFg;
-        QColor bg;
-        for (const auto& sp : row.spans) {
-            if (pos >= sp.startByte && pos < sp.startByte + sp.lengthBytes) {
-                hasSpan = true;
-                if (sp.source == qlogg::core::SpanSource::SearchMatch) {
-                    bg = m_matchHighlightBg;
-                    fg = m_matchHighlightFg;
-                } else {
-                    if (sp.bgRgba != 0) {
-                        bg = QColor::fromRgba(sp.bgRgba);
-                    }
-                    if (sp.fgRgba != 0) {
-                        fg = QColor::fromRgba(sp.fgRgba);
-                    }
-                }
-            }
         }
 
         if (run.empty()) {
@@ -1352,6 +1351,562 @@ void LogViewportItem::paintRowText(QPainter* painter, const ViewportRowCache::Ro
         pos += len;
     }
     flushRun();
+    return maxRightX;
+}
+
+void LogViewportItem::computeSelectionRectForRow(
+    const ViewportRowCache::RowEntry& row, std::size_t byteStart, std::size_t byteEnd, double textX,
+    double rowTop, double cellW, double rowH, qlogg::core::LineNumber fileLine,
+    const TextPosition& selStart, const TextPosition& selEnd, std::vector<ColorRect>& out) {
+    const std::int64_t skipCols = m_wrapLines ? 0 : static_cast<std::int64_t>(m_leftColumn);
+    const std::int64_t sColByte = (fileLine == selStart.line) ? selStart.utf8ByteCol : 0;
+    const std::int64_t eColByte =
+        (fileLine == selEnd.line) ? selEnd.utf8ByteCol : static_cast<std::int64_t>(byteEnd);
+    const std::string_view text = row.utf8Text;
+
+    std::int64_t col = 0;
+    std::size_t pos = byteStart;
+    double selLeftX = -1.0;
+    double selRightX = -1.0;
+    while (pos < byteEnd) {
+        std::size_t len = 0;
+        const char32_t cp = nextUtf8CodePoint(text, pos, len);
+        if (len == 0) {
+            break;
+        }
+        const std::int64_t nextCol = advanceColumn(col, cp);
+        if (static_cast<std::int64_t>(pos) >= sColByte &&
+            static_cast<std::int64_t>(pos) < eColByte) {
+            const double x0 =
+                textX + static_cast<double>(std::max<std::int64_t>(0, col - skipCols)) * cellW;
+            const double x1 =
+                textX + static_cast<double>(std::max<std::int64_t>(0, nextCol - skipCols)) * cellW;
+            if (selLeftX < 0.0) {
+                selLeftX = x0;
+            }
+            selRightX = x1;
+        }
+        col = nextCol;
+        pos += len;
+    }
+    if (selRightX > selLeftX && selLeftX >= 0.0) {
+        out.push_back(
+            ColorRect{QRectF(selLeftX, rowTop, selRightX - selLeftX, rowH), m_selectionBgColor});
+    }
+}
+
+const LogViewportItem::RowTile& LogViewportItem::acquireOrRasterRowTile(
+    const ActiveContext& /*ctx*/, const ViewportRowCache::RowEntry* row,
+    qlogg::core::LineNumber fileLine, std::size_t byteStart, std::size_t byteEnd,
+    bool isFirstSubRow, int pixelW, int gutterW, double effectiveScale, bool& wasMiss) {
+    const RowTileKey key{fileLine, static_cast<std::uint32_t>(byteStart),
+                         static_cast<std::uint32_t>(byteEnd), isFirstSubRow};
+    auto it = m_rowTiles.find(key);
+    if (it != m_rowTiles.end()) {
+        m_rowTileLru.splice(m_rowTileLru.begin(), m_rowTileLru, it->second.second);
+        wasMiss = false;
+        return it->second.first;
+    }
+
+    wasMiss = true;
+    ++m_rowTileRasterCount;
+
+    // Estimate tight tile width from text column count so short lines avoid full-4K allocation.
+    const double textX = static_cast<double>(gutterW) + 8.0;
+    double estEndX = static_cast<double>(gutterW) + 4.0;
+    if (row != nullptr && byteEnd > byteStart) {
+        const std::int64_t skipCols = m_wrapLines ? 0 : static_cast<std::int64_t>(m_leftColumn);
+        const std::int64_t maxCols = static_cast<std::int64_t>(visibleTextColumns()) + 2;
+        const std::size_t rawLen = byteEnd - byteStart;
+        bool hasTabOrWide = false;
+        for (std::size_t i = byteStart; i < byteEnd; ++i) {
+            const auto b = static_cast<std::uint8_t>(row->utf8Text[i]);
+            if (b == '\t' || b >= 0x80U) {
+                hasTabOrWide = true;
+                break;
+            }
+        }
+        const std::int64_t rawCols = hasTabOrWide ? static_cast<std::int64_t>(rawLen) * 2
+                                                  : static_cast<std::int64_t>(rawLen);
+        const std::int64_t estCols =
+            std::min<std::int64_t>(maxCols, std::max<std::int64_t>(0, rawCols - skipCols));
+        estEndX = textX + static_cast<double>(estCols) * m_cellWidth + 4.0;
+    }
+    const int tilePixelW =
+        std::clamp(static_cast<int>(std::ceil(estEndX * effectiveScale)) + 4, 1, pixelW);
+
+    QImage img(tilePixelW, m_rowHeightPx, QImage::Format_ARGB32_Premultiplied);
+    img.setDevicePixelRatio(effectiveScale);
+    img.fill(Qt::transparent);
+
+    double actualRightX = static_cast<double>(gutterW);
+    {
+        QPainter p(&img);
+        p.setFont(m_monoFont);
+        if (gutterW > 0 && isFirstSubRow) {
+            p.setPen(m_gutterTextColor);
+            p.drawText(QRectF(8.0, 0.0, static_cast<double>(gutterW) - 16.0, m_rowHeight),
+                       Qt::AlignRight | Qt::AlignVCenter, QString::number(fileLine + 1));
+        }
+        if (row != nullptr && byteEnd > byteStart) {
+            actualRightX = paintRowText(&p, *row, byteStart, byteEnd, textX, m_ascent, m_cellWidth,
+                                        m_rowHeight);
+        }
+    }
+
+    // Shrink tile width tightly to painted content when significantly narrower than estimate.
+    const int tightPixelW =
+        std::clamp(static_cast<int>(std::ceil(actualRightX * effectiveScale)) + 4, 1, tilePixelW);
+    if (tightPixelW + 64 < tilePixelW) {
+        img = img.copy(0, 0, tightPixelW, m_rowHeightPx);
+    }
+    // Reset DPR to 1.0 before handing to QQuickWindow::createTextureFromImage() so Qt's software
+    // pixmap texture does not apply an extra 1/effectiveScale scale factor inside
+    // QSGSimpleTextureNode.
+    img.setDevicePixelRatio(1.0);
+
+    RowTile tile;
+    tile.tileId = m_nextTileId++;
+    tile.logicalWidth = static_cast<double>(img.width()) / effectiveScale;
+    tile.imageBytes = static_cast<std::size_t>(img.sizeInBytes());
+    tile.windowedFallback = (row != nullptr) && row->windowedFallback;
+    tile.image = std::move(img);
+
+    const std::size_t bytes = tile.imageBytes;
+    m_rowTileLru.push_front(key);
+    auto [insertedIt, ok] =
+        m_rowTiles.emplace(key, std::make_pair(std::move(tile), m_rowTileLru.begin()));
+    Q_UNUSED(ok);
+    m_rowTileBytes += bytes;
+    evictRowTilesIfNeeded();
+    return insertedIt->second.first;
+}
+
+void LogViewportItem::updateCursorGutterTile(qlogg::core::LineNumber fileLine, int visualRow,
+                                             int gutterW, double effectiveScale) {
+    if (gutterW <= 0 || fileLine < 0) {
+        m_frameSnapshot.hasCursorGutterTile = false;
+        return;
+    }
+    const int gW = std::max(
+        1, static_cast<int>(std::floor((gutterW - 1.0 / effectiveScale) * effectiveScale)));
+    const int gH = m_rowHeightPx;
+    if (m_cursorGutterFileLine != fileLine || m_cursorGutterWidthPx != gW ||
+        m_cursorGutterHeightPx != gH || m_cursorGutterAppearanceRev != m_textAppearanceRevision ||
+        m_cursorGutterBgColor != m_gutterBgColor || m_cursorGutterImage.isNull()) {
+        QImage img(gW, gH, QImage::Format_ARGB32_Premultiplied);
+        img.setDevicePixelRatio(effectiveScale);
+        img.fill(m_gutterBgColor);
+        {
+            QPainter p(&img);
+            p.setFont(m_monoFont);
+            p.setPen(m_textColor);
+            p.drawText(QRectF(8.0, 0.0, static_cast<double>(gutterW) - 16.0, m_rowHeight),
+                       Qt::AlignRight | Qt::AlignVCenter, QString::number(fileLine + 1));
+        }
+        img.setDevicePixelRatio(1.0);
+        m_cursorGutterImage = std::move(img);
+        m_cursorGutterFileLine = fileLine;
+        m_cursorGutterWidthPx = gW;
+        m_cursorGutterHeightPx = gH;
+        m_cursorGutterAppearanceRev = m_textAppearanceRevision;
+        m_cursorGutterBgColor = m_gutterBgColor;
+        m_cursorGutterTileId = m_nextTileId++;
+    }
+    const double y = static_cast<double>(visualRow) * m_rowHeight;
+    const double logicalW = static_cast<double>(gW) / effectiveScale;
+    m_frameSnapshot.hasCursorGutterTile = true;
+    m_frameSnapshot.cursorGutterTileId = m_cursorGutterTileId;
+    m_frameSnapshot.cursorGutterRect = QRectF(0.0, y, logicalW, m_rowHeight);
+    m_frameSnapshot.cursorGutterImage = m_cursorGutterImage;
+}
+
+void LogViewportItem::prepareFrame(double w, double h, double effectiveScale) {
+    m_frameSnapshot.valid = false;
+    m_frameSnapshot.bgRects.clear();
+    m_frameSnapshot.wholeLineBgRects.clear();
+    m_frameSnapshot.overlayRects.clear();
+    m_frameSnapshot.visibleSlots.clear();
+    m_frameSnapshot.hasCursorGutterTile = false;
+
+    if (w <= 0.0 || h <= 0.0) {
+        return;
+    }
+
+    syncRowMetricsForScale(effectiveScale);
+
+    const auto ctx = resolveContext();
+    const int gutterW = gutterWidthPx();
+    const int pixelW = std::max(1, static_cast<int>(std::llround(w * effectiveScale)));
+    const int dprMilli = static_cast<int>(std::llround(effectiveScale * 1000.0));
+
+    TilePoolKey poolKey;
+    poolKey.pixelW = pixelW;
+    poolKey.rowHeightPx = m_rowHeightPx;
+    poolKey.dprMilli = dprMilli;
+    poolKey.gutterW = gutterW;
+    poolKey.leftColumn = m_leftColumn;
+    poolKey.wrapLines = m_wrapLines;
+    poolKey.showGutter = m_showGutter;
+    poolKey.filteredMode = m_filteredMode;
+    poolKey.snapshotGeneration = ctx.snapshot ? ctx.snapshot->generation : 0;
+    poolKey.searchRevision = ctx.searchRevision;
+    poolKey.backendPtr = ctx.backend.get();
+    poolKey.highlighterPtr = ctx.highlighter.get();
+    poolKey.monoFontSizePx = m_monoFontSizePx;
+    poolKey.fontFamily = m_fontFamily;
+    poolKey.textAppearanceRevision = m_textAppearanceRevision;
+
+    if (!m_tilePoolValid || !(poolKey == m_tilePoolKey)) {
+        invalidateRowTilePool();
+        m_tilePoolKey = poolKey;
+        m_tilePoolValid = true;
+    }
+
+    m_frameSnapshot.valid = true;
+    m_frameSnapshot.width = w;
+    m_frameSnapshot.height = h;
+    m_frameSnapshot.rowHeight = m_rowHeight;
+    m_frameSnapshot.effectiveScale = effectiveScale;
+    m_frameSnapshot.poolGeneration = m_tilePoolGeneration;
+    m_frameSnapshot.evictedTileIds = std::move(m_pendingEvictedTileIds);
+    m_pendingEvictedTileIds.clear();
+
+    // Layer 0: Background, gutter fill, and hairline divider.
+    m_frameSnapshot.bgRects.push_back(ColorRect{QRectF(0.0, 0.0, w, h), m_bgColor});
+    if (gutterW > 0) {
+        const double dividerW = 1.0 / effectiveScale;
+        m_frameSnapshot.bgRects.push_back(
+            ColorRect{QRectF(0.0, 0.0, static_cast<double>(gutterW), h), m_gutterBgColor});
+        m_frameSnapshot.bgRects.push_back(ColorRect{
+            QRectF(static_cast<double>(gutterW) - dividerW, 0.0, dividerW, h), m_outlineColor});
+    }
+
+    if (m_totalLines <= 0) {
+        m_lastVisibleFileLines.clear();
+        setWindowedFallback(false);
+        return;
+    }
+
+    const int maxRows = visibleRowCapacity();
+    const double textX = static_cast<double>(gutterW) + 8.0;
+    const int textCols = visibleTextColumns();
+    const TextPosition selStart =
+        m_hasSelection ? std::min(m_selAnchor, m_selActive) : TextPosition{};
+    const TextPosition selEnd =
+        m_hasSelection ? std::max(m_selAnchor, m_selActive) : TextPosition{};
+    const auto marks = m_tab ? m_tab->lineMarks() : nullptr;
+
+    m_lastVisibleFileLines.clear();
+    m_lastVisibleFileLines.reserve(static_cast<std::size_t>(maxRows));
+    bool anyWindowed = false;
+
+    auto emitVisualRow = [&](int visualRow, qint64 displayRow, qlogg::core::LineNumber fileLine,
+                             const ViewportRowCache::RowEntry* row, std::size_t byteStart,
+                             std::size_t byteEnd, bool isFirstSubRow, bool isRowSelected) {
+        const double y = static_cast<double>(visualRow) * m_rowHeight;
+
+        if (row != nullptr && row->baseBgRgba != 0U) {
+            m_frameSnapshot.wholeLineBgRects.push_back(
+                ColorRect{QRectF(static_cast<double>(gutterW), y,
+                                 std::max(0.0, w - static_cast<double>(gutterW)), m_rowHeight),
+                          QColor::fromRgba(row->baseBgRgba)});
+        }
+
+        if (displayRow == m_cursorLine) {
+            QColor cursorFill = m_cursorLineBgColor;
+            if (row != nullptr && row->baseBgRgba != 0U) {
+                cursorFill.setAlpha(64);
+            }
+            m_frameSnapshot.overlayRects.push_back(
+                ColorRect{QRectF(static_cast<double>(gutterW), y,
+                                 std::max(0.0, w - static_cast<double>(gutterW)), m_rowHeight),
+                          cursorFill});
+            if (gutterW > 0 && isFirstSubRow) {
+                updateCursorGutterTile(fileLine, visualRow, gutterW, effectiveScale);
+            }
+        }
+
+        if (row != nullptr && isRowSelected && byteEnd > byteStart) {
+            computeSelectionRectForRow(*row, byteStart, byteEnd, textX, y, m_cellWidth, m_rowHeight,
+                                       fileLine, selStart, selEnd, m_frameSnapshot.overlayRects);
+        }
+
+        if (gutterW > 0 && isFirstSubRow && marks && marks->contains(fileLine)) {
+            m_frameSnapshot.overlayRects.push_back(ColorRect{
+                QRectF(2.0, y + 3.0, 4.0, std::max(1.0, m_rowHeight - 6.0)), m_bookmarkColor});
+        }
+
+        bool wasMiss = false;
+        const RowTile& tile =
+            acquireOrRasterRowTile(ctx, row, fileLine, byteStart, byteEnd, isFirstSubRow, pixelW,
+                                   gutterW, effectiveScale, wasMiss);
+        Q_UNUSED(wasMiss);
+        if (tile.windowedFallback) {
+            anyWindowed = true;
+        }
+        m_frameSnapshot.visibleSlots.push_back(
+            VisibleSlot{visualRow, tile.tileId, tile.image, tile.logicalWidth});
+    };
+
+    if (!m_wrapLines) {
+        for (int visualRow = 0; visualRow < maxRows; ++visualRow) {
+            const qint64 displayRow = m_topLine + static_cast<qint64>(visualRow);
+            if (displayRow < 0 || displayRow >= m_totalLines) {
+                break;
+            }
+            const auto fileLine = resolveFileLine(ctx, displayRow);
+            if (fileLine < 0) {
+                break;
+            }
+            m_lastVisibleFileLines.push_back(fileLine);
+            const bool isRowSelected =
+                m_hasSelection && fileLine >= selStart.line && fileLine <= selEnd.line;
+            const auto* row = fetchRow(ctx, fileLine, isRowSelected);
+            const std::size_t byteEnd = row ? row->utf8Text.size() : 0U;
+            emitVisualRow(visualRow, displayRow, fileLine, row, 0U, byteEnd, true, isRowSelected);
+        }
+    } else {
+        int visualRow = 0;
+        qint64 displayRow = m_topLine;
+        int subRowSkip = m_topSubRow;
+        while (visualRow < maxRows && displayRow < m_totalLines) {
+            const auto fileLine = resolveFileLine(ctx, displayRow);
+            if (fileLine < 0) {
+                break;
+            }
+            const bool isRowSelected =
+                m_hasSelection && fileLine >= selStart.line && fileLine <= selEnd.line;
+            const auto* row = fetchRow(ctx, fileLine, isRowSelected);
+            if (!row) {
+                m_lastVisibleFileLines.push_back(fileLine);
+                emitVisualRow(visualRow, displayRow, fileLine, nullptr, 0U, 0U, true, false);
+                ++visualRow;
+                ++displayRow;
+                subRowSkip = 0;
+                continue;
+            }
+            const std::vector<std::size_t> breaks = computeWrapBreaks(row->utf8Text, textCols);
+            for (std::size_t b = 0; b < breaks.size() && visualRow < maxRows; ++b) {
+                if (subRowSkip > 0) {
+                    --subRowSkip;
+                    continue;
+                }
+                const std::size_t byteStart = breaks[b];
+                const std::size_t byteEnd =
+                    (b + 1 < breaks.size()) ? breaks[b + 1] : row->utf8Text.size();
+                if (b == 0) {
+                    m_lastVisibleFileLines.push_back(fileLine);
+                }
+                emitVisualRow(visualRow, displayRow, fileLine, row, byteStart, byteEnd, b == 0,
+                              isRowSelected);
+                ++visualRow;
+            }
+            ++displayRow;
+            subRowSkip = 0;
+        }
+    }
+
+    setWindowedFallback(anyWindowed);
+}
+
+void LogViewportItem::updatePolish() {
+    ++m_polishCount;
+    prepareFrame(width(), height(), effectiveScaleForItem());
+    update();
+}
+
+QSGNode* LogViewportItem::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* /*data*/) {
+    if (!m_frameSnapshot.valid || m_frameSnapshot.width <= 0.0 || m_frameSnapshot.height <= 0.0) {
+        delete oldNode;
+        return nullptr;
+    }
+
+    auto* root = static_cast<ViewportRootNode*>(oldNode);
+    if (root == nullptr) {
+        root = new ViewportRootNode();
+    }
+
+    // Keep retired QSGTextures alive until every reused QSGSimpleTextureNode has been updated
+    // to point at its new texture (or detached), so no live node references a freed texture.
+    std::unordered_map<std::uint64_t, std::unique_ptr<QSGTexture>> retiredTextures;
+    std::unique_ptr<QSGTexture> retiredCursorTexture;
+    bool anyNodeAdded = false;
+
+    if (m_releaseTexturesRequested) {
+        retiredTextures = std::move(root->texturesByTileId);
+        root->texturesByTileId.clear();
+        retiredCursorTexture = std::move(root->cursorGutterTexture);
+        root->lastCursorGutterTileId = 0;
+        m_releaseTexturesRequested = false;
+    }
+
+    if (root->lastPoolGeneration != m_frameSnapshot.poolGeneration) {
+        if (retiredTextures.empty()) {
+            retiredTextures = std::move(root->texturesByTileId);
+        } else {
+            for (auto& [id, tex] : root->texturesByTileId) {
+                retiredTextures.emplace(id, std::move(tex));
+            }
+        }
+        root->texturesByTileId.clear();
+        root->lastPoolGeneration = m_frameSnapshot.poolGeneration;
+    } else if (!m_frameSnapshot.evictedTileIds.empty()) {
+        for (const std::uint64_t evictedId : m_frameSnapshot.evictedTileIds) {
+            auto it = root->texturesByTileId.find(evictedId);
+            if (it != root->texturesByTileId.end()) {
+                retiredTextures.emplace(evictedId, std::move(it->second));
+                root->texturesByTileId.erase(it);
+            }
+        }
+        m_frameSnapshot.evictedTileIds.clear();
+    }
+
+    anyNodeAdded |= reconcileFlatColorLayer(root->bgLayer, m_frameSnapshot.bgRects);
+    anyNodeAdded |=
+        reconcileFlatColorLayer(root->wholeLineBgLayer, m_frameSnapshot.wholeLineBgRects);
+    anyNodeAdded |= reconcileFlatColorLayer(root->overlayLayer, m_frameSnapshot.overlayRects);
+
+    QQuickWindow* win = window();
+    QSGNode* texNodeCursor = root->rowTextureLayer->firstChild();
+    for (const auto& slot : m_frameSnapshot.visibleSlots) {
+        auto texIt = root->texturesByTileId.find(slot.tileId);
+        if (texIt == root->texturesByTileId.end() && win != nullptr && !slot.image.isNull()) {
+            std::unique_ptr<QSGTexture> created(
+                win->createTextureFromImage(slot.image, QQuickWindow::TextureHasAlphaChannel));
+            if (created) {
+                created->setFiltering(QSGTexture::Nearest);
+                texIt = root->texturesByTileId.emplace(slot.tileId, std::move(created)).first;
+            }
+        }
+        if (texIt == root->texturesByTileId.end() || !texIt->second) {
+            continue;
+        }
+
+        const bool isNew = (texNodeCursor == nullptr);
+        QSGSimpleTextureNode* texNode = nullptr;
+        if (!isNew) {
+            texNode = static_cast<QSGSimpleTextureNode*>(texNodeCursor);
+            texNodeCursor = texNodeCursor->nextSibling();
+        } else {
+            texNode = new QSGSimpleTextureNode();
+            texNode->setOwnsTexture(false);
+            texNode->setFiltering(QSGTexture::Nearest);
+        }
+        if (texNode->texture() != texIt->second.get()) {
+            texNode->setTexture(texIt->second.get());
+        }
+        const QRectF dst(0.0, static_cast<double>(slot.visualRow) * m_frameSnapshot.rowHeight,
+                         slot.logicalWidth, m_frameSnapshot.rowHeight);
+        if (texNode->rect() != dst) {
+            texNode->setRect(dst);
+        }
+        if (isNew) {
+            root->rowTextureLayer->appendChildNode(texNode);
+            anyNodeAdded = true;
+        }
+    }
+    while (texNodeCursor != nullptr) {
+        QSGNode* next = texNodeCursor->nextSibling();
+        root->rowTextureLayer->removeChildNode(texNodeCursor);
+        delete texNodeCursor;
+        texNodeCursor = next;
+    }
+
+    if (m_frameSnapshot.hasCursorGutterTile && win != nullptr &&
+        !m_frameSnapshot.cursorGutterImage.isNull()) {
+        if (root->lastCursorGutterTileId != m_frameSnapshot.cursorGutterTileId ||
+            !root->cursorGutterTexture) {
+            std::unique_ptr<QSGTexture> nextTex(win->createTextureFromImage(
+                m_frameSnapshot.cursorGutterImage, QQuickWindow::TextureHasAlphaChannel));
+            if (nextTex) {
+                nextTex->setFiltering(QSGTexture::Nearest);
+                if (root->cursorGutterNodeAttached) {
+                    root->cursorGutterNode->setTexture(nextTex.get());
+                }
+            } else if (root->cursorGutterNodeAttached) {
+                root->cursorGutterLayer->removeChildNode(root->cursorGutterNode);
+                root->cursorGutterNodeAttached = false;
+            }
+            if (root->cursorGutterTexture) {
+                retiredCursorTexture = std::move(root->cursorGutterTexture);
+            }
+            root->cursorGutterTexture = std::move(nextTex);
+            root->lastCursorGutterTileId = m_frameSnapshot.cursorGutterTileId;
+        }
+        if (root->cursorGutterTexture) {
+            if (root->cursorGutterNode->texture() != root->cursorGutterTexture.get()) {
+                root->cursorGutterNode->setTexture(root->cursorGutterTexture.get());
+            }
+            if (root->cursorGutterNode->rect() != m_frameSnapshot.cursorGutterRect) {
+                root->cursorGutterNode->setRect(m_frameSnapshot.cursorGutterRect);
+            }
+            if (!root->cursorGutterNodeAttached) {
+                root->cursorGutterLayer->appendChildNode(root->cursorGutterNode);
+                root->cursorGutterNodeAttached = true;
+                anyNodeAdded = true;
+            }
+        }
+    } else if (root->cursorGutterNodeAttached) {
+        root->cursorGutterLayer->removeChildNode(root->cursorGutterNode);
+        root->cursorGutterNodeAttached = false;
+    }
+
+    if (anyNodeAdded) {
+        // Ensure QSGSoftwareRenderer propagates parent QQuickItem::scale()/DPR to newly added
+        // child nodes.
+        root->markDirty(QSGNode::DirtyMatrix);
+    }
+
+    return root;
+}
+
+void LogViewportItem::releaseResources() {
+    m_releaseTexturesRequested = true;
+    invalidateRowTilePool();
+}
+
+void LogViewportItem::itemChange(ItemChange change, const ItemChangeData& value) {
+    QQuickItem::itemChange(change, value);
+    if (change == ItemDevicePixelRatioHasChanged || change == ItemSceneChange) {
+        syncRowMetricsForScale(effectiveScaleForItem());
+        polish();
+    }
+}
+
+void LogViewportItem::paint(QPainter* painter) {
+    if (!painter) {
+        return;
+    }
+    const double w = width();
+    const double h = height();
+    if (w <= 0.0 || h <= 0.0) {
+        return;
+    }
+
+    const double devDpr = painter->device() ? painter->device()->devicePixelRatio() : 1.0;
+    const double xformScale = std::hypot(painter->transform().m11(), painter->transform().m12());
+    const double effectiveScale = std::max(1.0, devDpr * (xformScale > 0.01 ? xformScale : 1.0));
+
+    prepareFrame(w, h, effectiveScale);
+
+    for (const auto& entry : m_frameSnapshot.bgRects) {
+        painter->fillRect(entry.rect, entry.color);
+    }
+    for (const auto& entry : m_frameSnapshot.wholeLineBgRects) {
+        painter->fillRect(entry.rect, entry.color);
+    }
+    for (const auto& entry : m_frameSnapshot.overlayRects) {
+        painter->fillRect(entry.rect, entry.color);
+    }
+    for (const auto& slot : m_frameSnapshot.visibleSlots) {
+        painter->drawImage(QRectF(0.0, static_cast<double>(slot.visualRow) * m_rowHeight,
+                                  slot.logicalWidth, m_rowHeight),
+                           slot.image);
+    }
+    if (m_frameSnapshot.hasCursorGutterTile && !m_frameSnapshot.cursorGutterImage.isNull()) {
+        painter->drawImage(m_frameSnapshot.cursorGutterRect, m_frameSnapshot.cursorGutterImage);
+    }
 }
 
 void LogViewportItem::jumpToLine(qint64 zeroBasedLine) {
@@ -1370,7 +1925,7 @@ void LogViewportItem::clearSelection() {
     m_hasSelection = false;
     m_draggingSelection = false;
     emit selectionChanged();
-    update();
+    polish();
 }
 
 qint64 LogViewportItem::estimateSelectionBytes() const {
@@ -1546,7 +2101,7 @@ void LogViewportItem::moveCursorBy(qint64 deltaLines, bool extendSelection) {
         m_selActive = {newFileLine, 0};
         m_hasSelection = (m_selAnchor != m_selActive);
         emit selectionChanged();
-        update();
+        polish();
     } else if (m_hasSelection) {
         clearSelection();
     }
@@ -1605,7 +2160,7 @@ void LogViewportItem::keyPressEvent(QKeyEvent* event) {
     default:
         break;
     }
-    QQuickPaintedItem::keyPressEvent(event);
+    QQuickItem::keyPressEvent(event);
 }
 
 void LogViewportItem::wheelEvent(QWheelEvent* event) {
@@ -1625,13 +2180,13 @@ void LogViewportItem::wheelEvent(QWheelEvent* event) {
         event->accept();
         return;
     }
-    QQuickPaintedItem::wheelEvent(event);
+    QQuickItem::wheelEvent(event);
 }
 
 void LogViewportItem::mousePressEvent(QMouseEvent* event) {
     forceActiveFocus();
     if (event->button() != Qt::LeftButton) {
-        QQuickPaintedItem::mousePressEvent(event);
+        QQuickItem::mousePressEvent(event);
         return;
     }
 
@@ -1673,7 +2228,7 @@ void LogViewportItem::mousePressEvent(QMouseEvent* event) {
         m_selActive = {pos.line, endByte};
         m_hasSelection = (endByte > 0);
         emit selectionChanged();
-        update();
+        polish();
         event->accept();
         return;
     }
@@ -1683,20 +2238,20 @@ void LogViewportItem::mousePressEvent(QMouseEvent* event) {
     m_hasSelection = false;
     m_draggingSelection = true;
     emit selectionChanged();
-    update();
+    polish();
     event->accept();
 }
 
 void LogViewportItem::mouseMoveEvent(QMouseEvent* event) {
     if (!m_draggingSelection || !(event->buttons() & Qt::LeftButton)) {
-        QQuickPaintedItem::mouseMoveEvent(event);
+        QQuickItem::mouseMoveEvent(event);
         return;
     }
     const auto ctx = resolveContext();
     m_selActive = hitTestPosition(ctx, event->position());
     m_hasSelection = (m_selAnchor != m_selActive);
     emit selectionChanged();
-    update();
+    polish();
     event->accept();
 }
 
@@ -1706,12 +2261,12 @@ void LogViewportItem::mouseReleaseEvent(QMouseEvent* event) {
         event->accept();
         return;
     }
-    QQuickPaintedItem::mouseReleaseEvent(event);
+    QQuickItem::mouseReleaseEvent(event);
 }
 
 void LogViewportItem::mouseDoubleClickEvent(QMouseEvent* event) {
     if (event->button() != Qt::LeftButton) {
-        QQuickPaintedItem::mouseDoubleClickEvent(event);
+        QQuickItem::mouseDoubleClickEvent(event);
         return;
     }
     const auto ctx = resolveContext();
@@ -1742,14 +2297,14 @@ void LogViewportItem::mouseDoubleClickEvent(QMouseEvent* event) {
     m_selActive = {pos.line, static_cast<std::int64_t>(end)};
     m_hasSelection = (start < end);
     emit selectionChanged();
-    update();
+    polish();
     event->accept();
 }
 
 void LogViewportItem::geometryChange(const QRectF& newGeometry, const QRectF& oldGeometry) {
-    QQuickPaintedItem::geometryChange(newGeometry, oldGeometry);
+    QQuickItem::geometryChange(newGeometry, oldGeometry);
     if (newGeometry.size() != oldGeometry.size()) {
-        update();
+        polish();
     }
 }
 

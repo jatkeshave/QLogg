@@ -70,9 +70,9 @@
   <content_rating type="oars-1.1" />
 
   <releases>
-    <release version="0.1.0" date="2026-12-20">
+    <release version="0.1.0" date="2026-12-26">
       <description>
-        <p>Initial release of QLogg featuring 64-bit virtualized log viewing, Vectorscan SIMD and PCRE2-JIT regex search, live tailing with Flatpak folder-portal escalation, multi-encoding support, regex highlighters, chained Scratchpad payload decoders, and disk-staged compressed archive inspection.</p>
+        <p>Initial release of QLogg featuring 64-bit virtualized log viewing, Vectorscan SIMD and PCRE2-JIT regex search, live tailing with Flatpak folder-portal escalation, multi-encoding support, Material 3 Qt 6.8 QML UI across five screens, persistent regex highlighters, chained Scratchpad payload decoders with JSON highlighting, and disk-staged compressed archive inspection.</p>
       </description>
     </release>
   </releases>

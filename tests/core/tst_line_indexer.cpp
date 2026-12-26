@@ -36,6 +36,9 @@ private slots:
     void lineIndexerUtf16Utf32GiantAndEdgeCases();
     void lineIndexerErrorAndFallbackPaths();
     void typesHelpersAllBranches();
+    void memchrAsciiSupersetEdgeCasesAndGiantLines();
+    void concurrentSnapshotReadsDuringStart();
+    void readLineRawMatchesLineByteRangeAndReadSpan();
 };
 
 void TestLineIndexer::zeroByteFileHasZeroLines() {
@@ -796,6 +799,173 @@ void TestLineIndexer::typesHelpersAllBranches() {
     const FileIdentity fi1{1, 2, 3, 4};
     const FileIdentity fi2{1, 2, 3, 4};
     QVERIFY(fi1 == fi2);
+}
+
+void TestLineIndexer::memchrAsciiSupersetEdgeCasesAndGiantLines() {
+    std::string content;
+    content.append("\n");              // line 0: empty LF
+    content.append("\r\n");            // line 1: empty CRLF
+    content.append("alpha\r\n");       // line 2: CRLF
+    content.append(300U * 1024U, 'G'); // line 3: giant > 256 KiB
+    content.append("\n");
+    content.append("unterminated-eof-record"); // line 4: no trailing LF
+
+    InMemoryByteSource src(content);
+    LineIndexer indexer;
+    std::stop_source stop;
+    QVERIFY(isOk(indexer.start(src, EncodingId::Utf8, FramingClass::AsciiSuperset, 7, {},
+                               stop.get_token())));
+    indexer.markSourceComplete();
+    auto snap = indexer.snapshot();
+    QVERIFY(snap != nullptr);
+    QCOMPARE(snap->totalLines, LineNumber{5});
+    QVERIFY(snap->giantLineOffsets != nullptr);
+    const auto giantIt = snap->giantLineOffsets->find(3);
+    QVERIFY(giantIt != snap->giantLineOffsets->end());
+    QVERIFY(giantIt->second.size() >= 4U);
+
+    // Verify exact byte ranges across empty, CRLF, giant, and unterminated lines.
+    const auto r0 = indexer.lineByteRange(*snap, 0);
+    QCOMPARE(content.substr(r0.first, r0.second - r0.first), std::string("\n"));
+    const auto r1 = indexer.lineByteRange(*snap, 1);
+    QCOMPARE(content.substr(r1.first, r1.second - r1.first), std::string("\r\n"));
+    const auto r2 = indexer.lineByteRange(*snap, 2);
+    QCOMPARE(content.substr(r2.first, r2.second - r2.first), std::string("alpha\r\n"));
+    const auto r3 = indexer.lineByteRange(*snap, 3);
+    QCOMPARE(r3.second - r3.first, std::uint64_t{300U * 1024U + 1U});
+    const auto r4 = indexer.lineByteRange(*snap, 4);
+    QCOMPARE(content.substr(r4.first, r4.second - r4.first),
+             std::string("unterminated-eof-record"));
+}
+
+void TestLineIndexer::concurrentSnapshotReadsDuringStart() {
+    std::string content;
+    content.reserve(10U * 1024U * 1024U);
+    for (int i = 0; i < 160000; ++i) {
+        content.append("2026-12-26 INFO worker=01 message=concurrent snapshot check line\n");
+    }
+
+    InMemoryByteSource src(content);
+    LineIndexer indexer;
+    std::atomic<bool> done{false};
+    std::atomic<std::uint64_t> prevBytes{0};
+    std::atomic<bool> monotonicOk{true};
+    std::thread reader([&]() {
+        while (!done.load(std::memory_order_acquire)) {
+            auto s = indexer.snapshot();
+            if (s != nullptr) {
+                const std::uint64_t prev = prevBytes.load(std::memory_order_relaxed);
+                if (s->indexedBytes < prev) {
+                    monotonicOk.store(false, std::memory_order_relaxed);
+                }
+                prevBytes.store(s->indexedBytes, std::memory_order_relaxed);
+            }
+        }
+    });
+
+    std::stop_source stop;
+    const auto res =
+        indexer.start(src, EncodingId::Utf8, FramingClass::AsciiSuperset, 1, {}, stop.get_token());
+    indexer.markSourceComplete();
+    done.store(true, std::memory_order_release);
+    reader.join();
+
+    QVERIFY(isOk(res));
+    QVERIFY(monotonicOk.load());
+    QCOMPARE(indexer.snapshot()->totalLines, LineNumber{160000});
+}
+
+void TestLineIndexer::readLineRawMatchesLineByteRangeAndReadSpan() {
+    // 1. UTF-8: normal lines, line straddling 64 KiB buffer, giant > 256 KiB windowed line.
+    std::string content;
+    for (int i = 0; i < 10; ++i) {
+        content.append("line-");
+        content.append(std::to_string(i));
+        content.append("\n");
+    }
+    content.append(70U * 1024U, 'B'); // straddles 64 KiB read buffer
+    content.append("\n");
+    content.append(kStage2FullLineMaxBytes + 4096U, 'W'); // triggers window truncation
+    content.append("\nlast");
+
+    InMemoryByteSource src(content);
+    LineIndexer indexer;
+    std::stop_source stop;
+    QVERIFY(isOk(indexer.start(src, EncodingId::Utf8, FramingClass::AsciiSuperset, 2, {},
+                               stop.get_token())));
+    indexer.markSourceComplete();
+    auto snap = indexer.snapshot();
+    QVERIFY(snap != nullptr);
+    QCOMPARE(snap->totalLines, LineNumber{13});
+
+    for (LineNumber ln = 0; ln < snap->totalLines; ++ln) {
+        const auto [s, e] = indexer.lineByteRange(*snap, ln);
+        const auto raw = indexer.readLineRaw(*snap, ln);
+        QCOMPARE(raw.startByte, s);
+        QCOMPARE(raw.endByte, e);
+        QCOMPARE(raw.fullRawBytes, static_cast<std::size_t>(e - s));
+        QVERIFY(!raw.truncatedToWindow);
+        std::string got(reinterpret_cast<const char*>(raw.bytes.data()), raw.bytes.size());
+        QCOMPARE(got, content.substr(s, e - s));
+    }
+
+    // Windowed read on line 11 (> 256 KiB).
+    const auto win = indexer.readLineRaw(*snap, 11, 1024U, 4096U);
+    QVERIFY(win.truncatedToWindow);
+    QCOMPARE(win.bytes.size(), std::size_t{4096U});
+    QCOMPARE(std::string(reinterpret_cast<const char*>(win.bytes.data()), win.bytes.size()),
+             content.substr(win.startByte + 1024U, 4096U));
+
+    // 2. UTF-16LE parity.
+    std::vector<std::byte> u16 = {std::byte{0xFF}, std::byte{0xFE}};
+    auto pushU16 = [&](char16_t ch) {
+        u16.push_back(static_cast<std::byte>(ch & 0xFFU));
+        u16.push_back(static_cast<std::byte>((ch >> 8U) & 0xFFU));
+    };
+    for (char ch : std::string_view("hi\nthere\nend")) {
+        pushU16(static_cast<char16_t>(ch));
+    }
+    InMemoryByteSource src16(u16);
+    LineIndexer idx16;
+    QVERIFY(isOk(
+        idx16.start(src16, EncodingId::Utf16Le, FramingClass::Utf16Le, 3, {}, stop.get_token())));
+    idx16.markSourceComplete();
+    auto snap16 = idx16.snapshot();
+    for (LineNumber ln = 0; ln < snap16->totalLines; ++ln) {
+        const auto [s, e] = idx16.lineByteRange(*snap16, ln);
+        const auto raw = idx16.readLineRaw(*snap16, ln);
+        QCOMPARE(raw.startByte, s);
+        QCOMPARE(raw.endByte, e);
+        QCOMPARE(raw.bytes.size(), static_cast<std::size_t>(e - s));
+        QCOMPARE(std::memcmp(raw.bytes.data(), u16.data() + s, raw.bytes.size()), 0);
+    }
+
+    // 3. UTF-32LE parity.
+    std::vector<std::byte> u32 = {std::byte{0xFF}, std::byte{0xFE}, std::byte{0x00},
+                                  std::byte{0x00}};
+    auto pushU32 = [&](char32_t ch) {
+        u32.push_back(static_cast<std::byte>(ch & 0xFFU));
+        u32.push_back(static_cast<std::byte>((ch >> 8U) & 0xFFU));
+        u32.push_back(static_cast<std::byte>((ch >> 16U) & 0xFFU));
+        u32.push_back(static_cast<std::byte>((ch >> 24U) & 0xFFU));
+    };
+    for (char ch : std::string_view("ab\ncd\n")) {
+        pushU32(static_cast<char32_t>(ch));
+    }
+    InMemoryByteSource src32(u32);
+    LineIndexer idx32;
+    QVERIFY(isOk(
+        idx32.start(src32, EncodingId::Utf32Le, FramingClass::Utf32Le, 4, {}, stop.get_token())));
+    idx32.markSourceComplete();
+    auto snap32 = idx32.snapshot();
+    for (LineNumber ln = 0; ln < snap32->totalLines; ++ln) {
+        const auto [s, e] = idx32.lineByteRange(*snap32, ln);
+        const auto raw = idx32.readLineRaw(*snap32, ln);
+        QCOMPARE(raw.startByte, s);
+        QCOMPARE(raw.endByte, e);
+        QCOMPARE(raw.bytes.size(), static_cast<std::size_t>(e - s));
+        QCOMPARE(std::memcmp(raw.bytes.data(), u32.data() + s, raw.bytes.size()), 0);
+    }
 }
 
 QTEST_MAIN(TestLineIndexer)

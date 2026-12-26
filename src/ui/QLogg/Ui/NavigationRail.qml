@@ -59,49 +59,27 @@ Rectangle {
         anchors.bottomMargin: DesignTokens.space12
         spacing: DesignTokens.space8
 
-        // Brand mark
+        // Brand mark (Stitch crimson Q badge)
         Rectangle {
             Layout.alignment: Qt.AlignHCenter
-            Layout.preferredWidth: 36
-            Layout.preferredHeight: 36
+            Layout.preferredWidth: 40
+            Layout.preferredHeight: 40
             radius: DesignTokens.radiusMd
-            color: DesignTokens.secondary
+            color: DesignTokens.primary
 
             Text {
                 anchors.centerIn: parent
-                text: "QL"
+                text: "Q"
                 font.family: DesignTokens.fontDisplay
-                font.pixelSize: 14
+                font.pixelSize: 18
                 font.weight: Font.Bold
-                color: DesignTokens.onSecondary
+                color: DesignTokens.onPrimary
                 Accessible.ignored: true
             }
         }
 
-        // LIVE badge when active tab is following tail
-        Rectangle {
-            Layout.alignment: Qt.AlignHCenter
-            Layout.preferredWidth: 44
-            Layout.preferredHeight: 18
-            radius: DesignTokens.radiusPill
-            color: DesignTokens.liveBadgeBg
-            visible: root.liveActive
-
-            Text {
-                anchors.centerIn: parent
-                text: qsTr("LIVE")
-                font.family: DesignTokens.fontUi
-                font.pixelSize: 10
-                font.weight: Font.Bold
-                color: DesignTokens.liveBadgeFg
-            }
-
-            Accessible.role: Accessible.Indicator
-            Accessible.name: qsTr("Live tail active")
-        }
-
         Item {
-            Layout.preferredHeight: DesignTokens.space4
+            Layout.preferredHeight: DesignTokens.space8
         }
 
         Repeater {
@@ -111,8 +89,9 @@ Rectangle {
                 id: navButton
 
                 required property var modelData
-                readonly property bool isSelected: root.activeScreen === modelData.index
+                readonly property bool isSelected: root.activeScreen === navButton.modelData.index
 
+                objectName: "navItem_" + navButton.modelData.index
                 Layout.fillWidth: true
                 Layout.preferredHeight: 54
                 activeFocusOnTab: true
@@ -128,9 +107,9 @@ Rectangle {
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.top: parent.top
                     width: 48
-                    height: 30
+                    height: 32
                     radius: DesignTokens.radiusPill
-                    color: navButton.isSelected ? DesignTokens.surfaceHighest : (navArea.containsMouse ? DesignTokens.surfaceHigh : "transparent")
+                    color: navButton.isSelected ? DesignTokens.surfaceVariant : (navArea.containsMouse ? DesignTokens.surfaceBase : "transparent")
 
                     Behavior on color {
                         ColorAnimation {
@@ -154,7 +133,7 @@ Rectangle {
                         anchors.fill: navIcon
                         source: navIcon
                         colorization: 1.0
-                        colorizationColor: navButton.isSelected ? DesignTokens.secondary : DesignTokens.textSecondary
+                        colorizationColor: navButton.isSelected ? DesignTokens.primary : DesignTokens.textSecondary
                         Accessible.ignored: true
                     }
                 }
@@ -165,9 +144,9 @@ Rectangle {
                     anchors.bottomMargin: 2
                     text: navButton.modelData.label
                     font.family: DesignTokens.fontUi
-                    font.pixelSize: 10
+                    font.pixelSize: 11
                     font.weight: navButton.isSelected ? Font.DemiBold : Font.Medium
-                    color: navButton.isSelected ? DesignTokens.textPrimary : DesignTokens.textSecondary
+                    color: navButton.isSelected ? DesignTokens.primary : DesignTokens.textSecondary
                     Accessible.ignored: true
                 }
 
@@ -186,7 +165,7 @@ Rectangle {
                     radius: DesignTokens.radiusSm
                     color: "transparent"
                     border.width: navButton.activeFocus ? 2 : 0
-                    border.color: DesignTokens.secondary
+                    border.color: DesignTokens.primary
                     Accessible.ignored: true
                 }
             }
@@ -196,12 +175,35 @@ Rectangle {
             Layout.fillHeight: true
         }
 
-        // Theme toggle button at bottom of rail
+        // LIVE badge positioned at the bottom of the rail (Stitch layout)
+        Rectangle {
+            Layout.alignment: Qt.AlignHCenter
+            Layout.preferredWidth: 44
+            Layout.preferredHeight: 20
+            radius: DesignTokens.radiusSm
+            color: DesignTokens.successContainer
+            visible: root.liveActive
+
+            Text {
+                anchors.centerIn: parent
+                text: qsTr("LIVE")
+                font.family: DesignTokens.fontUi
+                font.pixelSize: 10
+                font.weight: Font.Bold
+                color: DesignTokens.successContainerFg
+            }
+
+            Accessible.role: Accessible.Indicator
+            Accessible.name: qsTr("Live tail active")
+        }
+
+        // Compact theme toggle button at bottom of rail
         Item {
             id: themeToggle
 
+            objectName: "themeToggleButton"
             Layout.alignment: Qt.AlignHCenter
-            Layout.preferredWidth: 44
+            Layout.preferredWidth: 36
             Layout.preferredHeight: 32
             activeFocusOnTab: true
 
@@ -211,18 +213,28 @@ Rectangle {
             Rectangle {
                 anchors.fill: parent
                 radius: DesignTokens.radiusSm
-                color: themeMouse.containsMouse ? DesignTokens.surfaceHigh : "transparent"
+                color: themeMouse.containsMouse ? DesignTokens.surfaceBase : "transparent"
                 border.width: themeToggle.activeFocus ? 2 : 1
-                border.color: themeToggle.activeFocus ? DesignTokens.secondary : DesignTokens.outline
+                border.color: themeToggle.activeFocus ? DesignTokens.primary : DesignTokens.outline
             }
 
-            Text {
+            Image {
+                id: themeIcon
+
                 anchors.centerIn: parent
-                text: DesignTokens.isDark ? qsTr("LT") : qsTr("DK")
-                font.family: DesignTokens.fontUi
-                font.pixelSize: 11
-                font.weight: Font.Medium
-                color: DesignTokens.textSecondary
+                width: 18
+                height: 18
+                source: "qrc:/qt/qml/QLogg/Ui/assets/icons/contrast.svg"
+                sourceSize: Qt.size(18, 18)
+                visible: false
+                Accessible.ignored: true
+            }
+
+            MultiEffect {
+                anchors.fill: themeIcon
+                source: themeIcon
+                colorization: 1.0
+                colorizationColor: DesignTokens.textSecondary
                 Accessible.ignored: true
             }
 

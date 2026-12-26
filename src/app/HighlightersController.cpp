@@ -117,16 +117,16 @@ void HighlightersController::setInstance(HighlightersController* instance) {
     s_instance = instance;
 }
 
-HighlightersController* HighlightersController::create(QQmlEngine* /*qmlEngine*/,
+HighlightersController* HighlightersController::create(QQmlEngine* qmlEngine,
                                                        // cppcheck-suppress constParameterPointer
                                                        QJSEngine* jsEngine) {
-    if (s_instance == nullptr) {
-        s_instance = new HighlightersController();
+    if (s_instance != nullptr) {
+        if (jsEngine != nullptr) {
+            QJSEngine::setObjectOwnership(s_instance, QJSEngine::CppOwnership);
+        }
+        return s_instance;
     }
-    if (jsEngine != nullptr) {
-        QJSEngine::setObjectOwnership(s_instance, QJSEngine::CppOwnership);
-    }
-    return s_instance;
+    return new HighlightersController(qmlEngine);
 }
 
 void HighlightersController::reloadFromStore() {

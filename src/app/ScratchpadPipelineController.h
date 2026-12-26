@@ -58,7 +58,8 @@ public:
     static constexpr std::size_t kMaxStageBytes = 16U * 1024U * 1024U;
     static constexpr std::size_t kMaxPreviewBytes = 1024U * 1024U;
 
-    explicit ScratchpadPipelineController(QObject* parent = nullptr);
+    // No default argument: Qt 6.8 QML_SINGLETON ignores create() if default-constructible.
+    explicit ScratchpadPipelineController(QObject* parent);
     ~ScratchpadPipelineController() override;
 
     ScratchpadPipelineController(const ScratchpadPipelineController&) = delete;

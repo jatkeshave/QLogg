@@ -886,6 +886,49 @@ private slots:
             QVERIFY(collectMatches(vs, mixed, 0, starts).empty());
         }
     }
+
+    void denseMultiMatchAndLongLineEscapeHatchParity() {
+#if defined(QLOGG_HAS_VECTORSCAN) && QLOGG_HAS_VECTORSCAN
+        std::string block;
+        block.reserve(128U * 1024U);
+        // 400 lines: 50% contain 32-char hex IDs and multiple digit runs.
+        for (int i = 0; i < 400; ++i) {
+            if (i % 2 == 0) {
+                block.append("id=0123456789abcdef0123456789abcdef a=12 b=34 c=56 d=78\n");
+            } else {
+                block.append("INFO heartbeat ok\n");
+            }
+        }
+        // Line 400: > 64 KiB single line matching 'a' at every byte (triggers adaptive escape
+        // hatch).
+        block.append(70U * 1024U, 'a');
+        block.push_back('\n');
+        // Line 401: trailing line after the long line must still be scanned cleanly!
+        block.append("id=fedcba9876543210fedcba9876543210 tail=99 a\n");
+
+        const auto starts = buildStarts(block);
+        const std::vector<std::string> patterns = {
+            "[0-9a-f]{32}",
+            "[0-9]+",
+            "a",
+        };
+        for (const std::string& pat : patterns) {
+            VectorscanSearchBackend vs;
+            Pcre2SearchBackend pcre;
+            SearchQuery q{pat, true, true, false, true};
+            const auto vsPlanRes = vs.compile(q, LineEndingMode::Lf);
+            QVERIFY2(isOk(vsPlanRes), pat.c_str());
+            QVERIFY2(vs.usingVectorscan(), pat.c_str());
+            QVERIFY2(isOk(pcre.compile(q)), pat.c_str());
+
+            const auto vsHits = collectMatches(vs, block, 100, starts);
+            const auto pcreHits = collectMatches(pcre, block, 100, starts);
+            QCOMPARE(vsHits, pcreHits);
+        }
+#else
+        QSKIP("Vectorscan not compiled in");
+#endif
+    }
 };
 
 QTEST_GUILESS_MAIN(VectorscanParityTest)

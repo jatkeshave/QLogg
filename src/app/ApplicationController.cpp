@@ -71,12 +71,18 @@ void ApplicationController::initializeStoreAndPreferences() {
 void ApplicationController::initializePhase3Controllers() {
     m_highlighters = std::make_unique<HighlightersController>(m_configStore, this);
     connect(m_highlighters.get(), &HighlightersController::ruleSetsSaved, this, [this]() {
-        // Apply the set the user just saved on Screen 2 to every open Screen 1 tab.
+        // Apply the set the user just saved on Screen 2 to every open Screen 1 tab and persist it.
         const auto& sets = m_highlighters->ruleSetConfigs();
         const int idx = m_highlighters->activeSetIndex();
         if (idx >= 0 && idx < sets.size()) {
             m_activeHighlighterId = sets.at(idx).id;
             m_highlighterDisabled = false;
+            if (!m_configStore.isReadOnly()) {
+                AppConfig cfg = m_configStore.currentConfig();
+                cfg.activeHighlighterId = m_activeHighlighterId;
+                cfg.highlighterDisabled = m_highlighterDisabled;
+                static_cast<void>(m_configStore.saveConfig(cfg));
+            }
         }
         resyncConfigFromStore();
         rebuildHighlighterSnapshot();
@@ -110,8 +116,19 @@ void ApplicationController::initializePhase3Controllers() {
             return true;
         });
 
-    if (!m_config.highlighterSets.isEmpty()) {
-        m_activeHighlighterId = m_config.highlighterSets.constFirst().id;
+    m_highlighterDisabled = m_config.highlighterDisabled;
+    m_activeHighlighterId = m_config.activeHighlighterId;
+    if (!m_highlighterDisabled && !m_config.highlighterSets.isEmpty()) {
+        bool found = false;
+        for (const HighlighterRuleSetConfig& set : m_config.highlighterSets) {
+            if (set.id == m_activeHighlighterId) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            m_activeHighlighterId = m_config.highlighterSets.constFirst().id;
+        }
     }
     rebuildHighlighterSnapshot();
 }
@@ -206,6 +223,15 @@ void ApplicationController::setActiveHighlighterIndex(int index) {
         m_highlighterDisabled = false;
         m_activeHighlighterId = id;
     }
+    m_config.activeHighlighterId = m_activeHighlighterId;
+    m_config.highlighterDisabled = m_highlighterDisabled;
+    if (!m_configStore.isReadOnly()) {
+        AppConfig cfg = m_configStore.currentConfig();
+        cfg.activeHighlighterId = m_activeHighlighterId;
+        cfg.highlighterDisabled = m_highlighterDisabled;
+        static_cast<void>(m_configStore.saveConfig(cfg));
+    }
+    resyncConfigFromStore();
     rebuildHighlighterSnapshot();
 }
 

@@ -28,6 +28,7 @@
 #include <QPoint>
 #include <QPointF>
 #include <QQuickItem>
+#include <QQuickWindow>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -1128,6 +1129,321 @@ private slots:
 
         bar.setTabController(nullptr);
         tab.shutdownDetached();
+    }
+
+    void sceneGraphScrollParityAcrossDprAndFractionalScale() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString filePath = dir.filePath(QStringLiteral("sg_dpi.log"));
+        QFile f(filePath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        for (int i = 0; i < 120; ++i) {
+            f.write(QStringLiteral("2026-12-26 INFO line=%1 payload=alpha_beta_gamma_delta\n")
+                        .arg(i, 4, 10, QLatin1Char('0'))
+                        .toUtf8());
+        }
+        f.close();
+
+        qlogg::core::ChunkCacheCoordinator cache;
+        auto opened = qlogg::core::PreadByteSource::open(filePath.toStdString(), 1, cache);
+        QVERIFY(qlogg::core::isOk(opened));
+        std::shared_ptr<qlogg::core::IByteSource> source =
+            std::move(std::get<std::unique_ptr<qlogg::core::PreadByteSource>>(opened));
+        auto indexer = std::make_shared<qlogg::core::LineIndexer>();
+        indexer->setSource(source.get());
+        std::stop_source ss;
+        QVERIFY(qlogg::core::isOk(indexer->start(*source, qlogg::core::EncodingId::Utf8,
+                                                 qlogg::core::FramingClass::AsciiSuperset, 1, {},
+                                                 ss.get_token())));
+        indexer->markSourceComplete();
+        const auto snap = indexer->snapshot();
+
+        const double scales[] = {1.0, 1.25, 1.5, 2.0};
+        for (const double dpr : scales) {
+            constexpr int kLogicalW = 640;
+            constexpr int kLogicalH = 240;
+            const int physW = static_cast<int>(std::llround(kLogicalW * dpr));
+            const int physH = static_cast<int>(std::llround(kLogicalH * dpr));
+
+            QQuickWindow win;
+            win.setColor(QColor(QStringLiteral("#031427")));
+            win.setGeometry(0, 0, physW, physH);
+            win.show();
+
+            LogViewportItem vp(win.contentItem());
+            vp.setSize(QSizeF(kLogicalW, kLogicalH));
+            vp.setTransformOrigin(QQuickItem::TopLeft);
+            vp.setScale(dpr);
+            vp.setDirectSource(source, indexer, snap);
+
+            vp.setTopLine(0);
+            QVERIFY(!win.grabWindow().isNull());
+            const int rowPx = vp.snappedRowHeightPx();
+            QVERIFY(rowPx > 0);
+            QVERIFY(std::abs(vp.snappedRowHeightLogical() * dpr - static_cast<double>(rowPx)) <
+                    1e-6);
+
+            // Incremental scroll down by 5 lines, then up by 2 -> lands on line 3.
+            vp.setTopLine(5);
+            QVERIFY(!win.grabWindow().isNull());
+            const std::uint64_t beforeRevisit = vp.rowTileRasterCount();
+            vp.setTopLine(3);
+            const QImage imgIncremental = win.grabWindow();
+            QVERIFY(!imgIncremental.isNull());
+            // Lines 5..end were already pooled; revisiting line 3 should rasterize at most 2 rows.
+            QVERIFY((vp.rowTileRasterCount() - beforeRevisit) <= 2U);
+
+            // Clean full render at line 3 must match incremental pooled render.
+            vp.clearRowCache();
+            vp.setTopLine(3);
+            QTest::qWait(5);
+            vp.polish();
+            const QImage imgFull = win.grabWindow();
+            QVERIFY(!imgFull.isNull());
+            int diffPixels = 0;
+            QPoint firstDiff(-1, -1);
+            QRgb firstA = 0;
+            QRgb firstB = 0;
+            int nonBgInc = 0;
+            int nonBgFull = 0;
+            const QRgb bg = QColor(QStringLiteral("#031427")).rgb();
+            const QRgb gbg = QColor(QStringLiteral("#081C33")).rgb();
+            if (imgIncremental.size() == imgFull.size()) {
+                for (int y = 0; y < imgFull.height(); ++y) {
+                    for (int x = 0; x < imgFull.width(); ++x) {
+                        const QRgb a = imgIncremental.pixel(x, y);
+                        const QRgb b = imgFull.pixel(x, y);
+                        if (a != bg && a != gbg) {
+                            ++nonBgInc;
+                        }
+                        if (b != bg && b != gbg) {
+                            ++nonBgFull;
+                        }
+                        if (a != b) {
+                            if (firstDiff.x() < 0) {
+                                firstDiff = QPoint(x, y);
+                                firstA = a;
+                                firstB = b;
+                            }
+                            ++diffPixels;
+                        }
+                    }
+                }
+            }
+            QVERIFY2(imgIncremental == imgFull,
+                     qPrintable(QStringLiteral("dpr=%1 sizeA=%2x%3 nonBgA=%4 nonBgB=%5 diff=%6 "
+                                               "first=(%7,%8) A=%9 B=%10")
+                                    .arg(dpr)
+                                    .arg(imgIncremental.width())
+                                    .arg(imgIncremental.height())
+                                    .arg(nonBgInc)
+                                    .arg(nonBgFull)
+                                    .arg(diffPixels)
+                                    .arg(firstDiff.x())
+                                    .arg(firstDiff.y())
+                                    .arg(firstA, 8, 16, QLatin1Char('0'))
+                                    .arg(firstB, 8, 16, QLatin1Char('0'))));
+
+            vp.setDirectSource(nullptr, nullptr, nullptr);
+        }
+    }
+
+    void cursorSelectionAndThemeCoalescingPreserveRowTiles() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString filePath = dir.filePath(QStringLiteral("overlays.log"));
+        QFile f(filePath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        for (int i = 0; i < 60; ++i) {
+            f.write(QStringLiteral("2026-12-26 ERROR service=api code=500 line=%1\n")
+                        .arg(i, 3, 10, QLatin1Char('0'))
+                        .toUtf8());
+        }
+        f.close();
+
+        qlogg::core::ChunkCacheCoordinator cache;
+        auto opened = qlogg::core::PreadByteSource::open(filePath.toStdString(), 1, cache);
+        QVERIFY(qlogg::core::isOk(opened));
+        std::shared_ptr<qlogg::core::IByteSource> source =
+            std::move(std::get<std::unique_ptr<qlogg::core::PreadByteSource>>(opened));
+        auto indexer = std::make_shared<qlogg::core::LineIndexer>();
+        indexer->setSource(source.get());
+        QVERIFY(
+            qlogg::core::isOk(indexer->start(*source, qlogg::core::EncodingId::Utf8,
+                                             qlogg::core::FramingClass::AsciiSuperset, 1, {}, {})));
+        indexer->markSourceComplete();
+        const auto snap = indexer->snapshot();
+
+        QQuickWindow win;
+        win.setGeometry(0, 0, 640, 240);
+        win.show();
+        LogViewportItem vp(win.contentItem());
+        vp.setSize(QSizeF(640, 240));
+        vp.setDirectSource(source, indexer, snap);
+        QVERIFY(!win.grabWindow().isNull());
+
+        const std::uint64_t rastersAfterInitial = vp.rowTileRasterCount();
+        QVERIFY(rastersAfterInitial > 0U);
+
+        // Moving cursor line and changing selection must NOT re-rasterize any row text tile.
+        vp.setCursorLine(4);
+        QVERIFY(!win.grabWindow().isNull());
+        vp.setSelectionForTesting(TextPosition{1, 0}, TextPosition{3, 16});
+        QVERIFY(!win.grabWindow().isNull());
+        QCOMPARE(vp.rowTileRasterCount(), rastersAfterInitial);
+
+        // Theme update setting all 11 colors back-to-back must coalesce into a single updatePolish.
+        const std::uint64_t polishBeforeTheme = vp.polishCount();
+        vp.setBackgroundColor(QColor(QStringLiteral("#FFFFFF")));
+        vp.setTextColor(QColor(QStringLiteral("#111111")));
+        vp.setSecondaryTextColor(QColor(QStringLiteral("#444444")));
+        vp.setGutterBgColor(QColor(QStringLiteral("#EEEEEE")));
+        vp.setGutterTextColor(QColor(QStringLiteral("#555555")));
+        vp.setOutlineColor(QColor(QStringLiteral("#CCCCCC")));
+        vp.setSelectionBgColor(QColor(QStringLiteral("#BBDDFF")));
+        vp.setCursorLineBgColor(QColor(QStringLiteral("#F0F4F8")));
+        vp.setMatchHighlightBg(QColor(QStringLiteral("#FFE066")));
+        vp.setMatchHighlightFg(QColor(QStringLiteral("#222222")));
+        vp.setBookmarkColor(QColor(QStringLiteral("#CC0000")));
+        QVERIFY(!win.grabWindow().isNull());
+        QCOMPARE(vp.polishCount() - polishBeforeTheme, std::uint64_t{1U});
+
+        vp.setDirectSource(nullptr, nullptr, nullptr);
+    }
+
+    void unchangedRevisionMatchSetPreservesCaches() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString filePath = dir.filePath(QStringLiteral("live_search.log"));
+        QFile f(filePath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        for (int i = 0; i < 80; ++i) {
+            f.write((i % 2 == 0) ? "ERROR hit line\n" : "INFO normal line\n");
+        }
+        f.close();
+
+        qlogg::core::ChunkCacheCoordinator cache;
+        LogTabController tab(1, cache, 2);
+        tab.openFile(filePath);
+        QVERIFY(waitUntil([&tab]() { return !tab.isIndexing() && tab.totalLines() == 80; }));
+        tab.search()->setPattern(QStringLiteral("ERROR"));
+        tab.search()->setIsRegex(false);
+        tab.search()->runSearch();
+        QVERIFY(waitUntil(
+            [&tab]() { return !tab.search()->isSearching() && tab.latestMatchSet() != nullptr; }));
+
+        QQuickWindow win;
+        win.setGeometry(0, 0, 640, 200);
+        win.show();
+        LogViewportItem vp(win.contentItem());
+        vp.setSize(QSizeF(640, 200));
+        vp.setTabController(&tab);
+        QVERIFY(!win.grabWindow().isNull());
+        const std::size_t cachedRowsBefore = vp.rowCache().size();
+        const std::uint64_t rastersBefore = vp.rowTileRasterCount();
+        const std::uint64_t polishBefore = vp.polishCount();
+        QVERIFY(cachedRowsBefore > 0U);
+
+        // Simulated 25 Hz progress snapshot with unchanged searchRevision must keep caches & skip
+        // polish in unfiltered mode.
+        emit tab.matchSetUpdated();
+        QCOMPARE(vp.rowCache().size(), cachedRowsBefore);
+        QCOMPARE(vp.rowTileRasterCount(), rastersBefore);
+        QCOMPARE(vp.polishCount(), polishBefore);
+
+        // Same check in filtered mode when visible file lines are unchanged.
+        vp.setFilteredMode(true);
+        QVERIFY(!win.grabWindow().isNull());
+        const std::size_t filteredCached = vp.rowCache().size();
+        const std::uint64_t filteredPolish = vp.polishCount();
+        QVERIFY(filteredCached > 0U);
+        emit tab.matchSetUpdated();
+        QCOMPARE(vp.rowCache().size(), filteredCached);
+        QCOMPARE(vp.polishCount(), filteredPolish);
+
+        vp.setTabController(nullptr);
+        tab.shutdownDetached();
+    }
+
+    void sortedCursorResolvedSpansOverlapParity() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString filePath = dir.filePath(QStringLiteral("spans.log"));
+        QFile f(filePath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("2026-12-26 ERROR timeout connecting to upstream server\n");
+        f.close();
+
+        qlogg::core::ChunkCacheCoordinator cache;
+        auto opened = qlogg::core::PreadByteSource::open(filePath.toStdString(), 1, cache);
+        QVERIFY(qlogg::core::isOk(opened));
+        std::shared_ptr<qlogg::core::IByteSource> source =
+            std::move(std::get<std::unique_ptr<qlogg::core::PreadByteSource>>(opened));
+        auto indexer = std::make_shared<qlogg::core::LineIndexer>();
+        indexer->setSource(source.get());
+        QVERIFY(
+            qlogg::core::isOk(indexer->start(*source, qlogg::core::EncodingId::Utf8,
+                                             qlogg::core::FramingClass::AsciiSuperset, 1, {}, {})));
+        indexer->markSourceComplete();
+        const auto snap = indexer->snapshot();
+
+        qlogg::core::HighlighterRuleSet set;
+        set.id = "overlap";
+        set.name = "Overlap";
+        set.rules = {
+            qlogg::core::HighlighterRule{
+                .id = "w1",
+                .enabled = true,
+                .pattern = "ERROR",
+                .isRegex = false,
+                .caseSensitive = true,
+                .scope = qlogg::core::HighlighterScope::WholeLine,
+                .fgColorHex = "#E5E7EB",
+                .bgColorHex = "#221111",
+            },
+            qlogg::core::HighlighterRule{
+                .id = "m1",
+                .enabled = true,
+                .pattern = "ERROR timeout connecting",
+                .isRegex = false,
+                .caseSensitive = true,
+                .scope = qlogg::core::HighlighterScope::MatchSpan,
+                .fgColorHex = "#00FF00",
+                .bgColorHex = "#003300",
+            },
+        };
+        auto hlRes = qlogg::core::HighlighterEngine::compileShared(set);
+        QVERIFY(qlogg::core::isOk(hlRes));
+        auto engine = std::get<std::shared_ptr<const qlogg::core::HighlighterEngine>>(hlRes);
+
+        qlogg::core::SearchQuery sq{"timeout", false, true, false, false};
+        auto backend = std::make_shared<qlogg::core::Pcre2SearchBackend>();
+        QVERIFY(qlogg::core::isOk(backend->compile(sq)));
+
+        LogViewportItem vp;
+        vp.setWidth(640);
+        vp.setHeight(120);
+        vp.setDirectSource(source, indexer, snap, nullptr, backend);
+        vp.setDirectHighlighter(engine);
+
+        QImage img(640, 120, QImage::Format_ARGB32_Premultiplied);
+        {
+            QPainter p(&img);
+            vp.paint(&p);
+        }
+
+        const auto* row = vp.rowCache().find(0, snap->generation);
+        QVERIFY(row != nullptr);
+        // Expected resolvedSpans: "ERROR " (hl) | "timeout" (search) | " connecting" (hl)
+        QCOMPARE(row->resolvedSpans.size(), std::size_t{3U});
+        QVERIFY(!row->resolvedSpans[0].isSearchMatch);
+        QCOMPARE(row->resolvedSpans[0].fgRgba, std::uint32_t{0xFF00FF00U});
+        QVERIFY(row->resolvedSpans[1].isSearchMatch);
+        QVERIFY(!row->resolvedSpans[2].isSearchMatch);
+        QCOMPARE(row->resolvedSpans[2].fgRgba, std::uint32_t{0xFF00FF00U});
+        // Disjoint and strictly sorted.
+        QVERIFY(row->resolvedSpans[0].endByte <= row->resolvedSpans[1].startByte);
+        QVERIFY(row->resolvedSpans[1].endByte <= row->resolvedSpans[2].startByte);
     }
 };
 

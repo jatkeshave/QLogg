@@ -56,7 +56,7 @@ jobs:
 
       - name: Check CMake linting (cmake-lint)
         run: |
-          cmake_files=""
+          cmake_files=()
           for f in \
             CMakeLists.txt \
             src/core/CMakeLists.txt \
@@ -70,14 +70,14 @@ jobs:
             benchmarks/CMakeLists.txt \
             cmake/*.cmake; do
             if [ -f "$f" ]; then
-              cmake_files="$cmake_files $f"
+              cmake_files+=("$f")
             fi
           done
-          if [ -z "$cmake_files" ]; then
+          if [ "${#cmake_files[@]}" -eq 0 ]; then
             echo "No CMake files found; skipping cmake-lint."
             exit 0
           fi
-          cmake-lint $cmake_files
+          cmake-lint "${cmake_files[@]}"
 
       - name: Check REUSE compliance
         run: |
@@ -107,10 +107,30 @@ jobs:
           if [ -f packaging/flatpak/io.github.jatkeshave.QLogg.yml ]; then
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends flatpak
-            flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-            flatpak install -y --noninteractive flathub org.flatpak.Builder
-            flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
-              manifest packaging/flatpak/io.github.jatkeshave.QLogg.yml
+            flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+            flatpak install --user -y --noninteractive flathub org.flatpak.Builder
+            head_sha="$(git rev-parse HEAD)"
+            python3 - packaging/flatpak/io.github.jatkeshave.QLogg.yml \
+              "$RUNNER_TEMP/io.github.jatkeshave.QLogg.yml" "${head_sha}" <<'PY'
+          import sys
+          import yaml
+          from pathlib import Path
+
+          src_path, dst_path, commit_sha = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+          data = yaml.safe_load(src_path.read_text(encoding="utf-8"))
+          for module in data.get("modules", []):
+              if module.get("name") == "qlogg":
+                  module["sources"] = [
+                      {
+                          "type": "git",
+                          "url": "https://github.com/jatkeshave/QLogg.git",
+                          "commit": commit_sha,
+                      }
+                  ]
+          dst_path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+          PY
+            flatpak run --user --filesystem="$RUNNER_TEMP:ro" --command=flatpak-builder-lint \
+              org.flatpak.Builder manifest "$RUNNER_TEMP/io.github.jatkeshave.QLogg.yml"
           else
             echo "Flatpak manifest not present yet; skipping flatpak-builder-lint."
           fi
@@ -135,7 +155,7 @@ jobs:
           cache-from: type=gha,scope=ubuntu2204-x86_64
           cache-to: type=gha,mode=max,scope=ubuntu2204-x86_64
 
-      - name: Build thin static-analysis layer (clang-tidy-18 + cppcheck)
+      - name: Build thin static-analysis layer (clang-tidy-18)
         run: |
           docker build -t qlogg-static-analysis:x86_64 - <<'EOF'
           FROM qlogg-ubuntu2204:x86_64
@@ -145,14 +165,13 @@ jobs:
               && apt-get update \
               && apt-get install -y --no-install-recommends \
                   clang-tidy-18 \
-                  cppcheck \
                   git \
               && rm -rf /var/lib/apt/lists/* \
               && update-alternatives --install /usr/bin/clang-tidy clang-tidy /usr/bin/clang-tidy-18 100 \
               && git config --global --add safe.directory /workspace
           EOF
 
-      - name: Run clang-tidy, cppcheck, all_qmllint, and qmlformat
+      - name: Run clang-tidy, all_qmllint, and qmlformat
         run: |
           docker run --rm \
             -v "$PWD:/workspace" \
@@ -164,23 +183,8 @@ jobs:
               mapfile -d "" -t cpp_files < <(find src -type f -name "*.cpp" -print0 | sort -z)
               if [ "${#cpp_files[@]}" -gt 0 ]; then
                 clang-tidy-18 -p build/ci-release "${cpp_files[@]}"
-                cppcheck \
-                  --library=qt \
-                  --library=posix \
-                  --enable=warning,style,performance,portability \
-                  --std=c++20 \
-                  --error-exitcode=1 \
-                  --inline-suppr \
-                  --suppressions-list=.cppcheck-suppressions \
-                  -I src/core/include \
-                  -I src/app \
-                  -q \
-                  --xml \
-                  --xml-version=2 \
-                  --output-file=build/ci-release/cppcheck.xml \
-                  "${cpp_files[@]}"
               else
-                echo "No C++ source files found under src/; skipping clang-tidy and cppcheck."
+                echo "No C++ source files found under src/; skipping clang-tidy."
               fi
 
               if [ -f src/ui/QLogg/Ui/CMakeLists.txt ]; then
@@ -191,16 +195,42 @@ jobs:
               fi
             '
 
+      - name: Run cppcheck (Ubuntu 24.04)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cppcheck
+          mapfile -d "" -t cpp_files < <(find src -type f -name "*.cpp" -print0 | sort -z)
+          if [ "${#cpp_files[@]}" -gt 0 ]; then
+            cppcheck \
+              --library=qt \
+              --library=posix \
+              --enable=warning,style,performance,portability \
+              --std=c++20 \
+              --error-exitcode=1 \
+              --inline-suppr \
+              --suppressions-list=.cppcheck-suppressions \
+              -I src/core/include \
+              -I src/app \
+              -q \
+              --xml \
+              --xml-version=2 \
+              --output-file="$RUNNER_TEMP/cppcheck.xml" \
+              "${cpp_files[@]}"
+          else
+            echo "No C++ source files found under src/; skipping cppcheck."
+          fi
+
       - name: Record cppcheck summary
         if: always()
         run: |
-          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          python3 - "$RUNNER_TEMP/cppcheck.xml" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import sys
           import xml.etree.ElementTree as ET
           from pathlib import Path
 
           print("### Static Analysis Summary (`cppcheck`)")
           print("")
-          report = Path("build/ci-release/cppcheck.xml")
+          report = Path(sys.argv[1])
           if not report.is_file():
               print("`cppcheck.xml` was not generated (step skipped or exited before cppcheck ran).")
           else:
@@ -223,15 +253,21 @@ jobs:
           PY
 
   build-qt68-ubuntu2204:
-    name: Qt 6.8.3 LTS / Ubuntu 22.04 (${{ matrix.arch }})
+    name: Qt 6.8.3 LTS / ${{ matrix.distro_label }} (${{ matrix.arch }})
     strategy:
       fail-fast: false
       matrix:
         include:
           - runner: ubuntu-24.04
             arch: x86_64
+            distro: ubuntu2204
+            distro_label: Ubuntu 22.04
+            dockerfile: packaging/appimage/Dockerfile.ubuntu2204
           - runner: ubuntu-24.04-arm
             arch: aarch64
+            distro: ubuntu2404
+            distro_label: Ubuntu 24.04
+            dockerfile: packaging/appimage/Dockerfile.ubuntu2404
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Check out repository
@@ -240,22 +276,22 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build or restore Ubuntu 22.04 Qt 6.8.3 toolchain image
+      - name: Build or restore ${{ matrix.distro_label }} Qt 6.8.3 toolchain image
         uses: docker/build-push-action@v6
         with:
           context: packaging/appimage
-          file: packaging/appimage/Dockerfile.ubuntu2204
-          tags: qlogg-ubuntu2204:${{ matrix.arch }}
+          file: ${{ matrix.dockerfile }}
+          tags: qlogg-${{ matrix.distro }}:${{ matrix.arch }}
           load: true
-          cache-from: type=gha,scope=ubuntu2204-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=ubuntu2204-${{ matrix.arch }}
+          cache-from: type=gha,scope=${{ matrix.distro }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.distro }}-${{ matrix.arch }}
 
       - name: Configure, build, and test presets
         run: |
           docker run --rm \
             -v "$PWD:/workspace" \
             -w /workspace \
-            qlogg-ubuntu2204:${{ matrix.arch }} \
+            qlogg-${{ matrix.distro }}:${{ matrix.arch }} \
             bash -euo pipefail -c '
               cmake --preset ci-release
               cmake --build --preset ci-release
@@ -286,8 +322,14 @@ jobs:
               cmake --build --preset ci-coverage
               ctest --preset ci-coverage --output-on-failure
 
+              gcovr_extra=()
+              if gcovr --help 2>&1 | grep -Fq "negative_hits.warn_once_per_file"; then
+                gcovr_extra+=(--gcov-ignore-parse-errors=negative_hits.warn_once_per_file)
+              fi
+
               if [ -d src/core ]; then
-                gcovr --gcov-executable gcov-12 \
+                gcovr --gcov-executable gcov \
+                  "${gcovr_extra[@]}" \
                   --exclude-throw-branches --exclude-unreachable-branches \
                   --root . --filter "src/core/" --exclude ".*moc_.*|.*qrc_.*" \
                   --fail-under-line 85 --fail-under-branch 80
@@ -296,7 +338,8 @@ jobs:
               fi
 
               if [ -d src/app ]; then
-                gcovr --gcov-executable gcov-12 \
+                gcovr --gcov-executable gcov \
+                  "${gcovr_extra[@]}" \
                   --exclude-throw-branches --exclude-unreachable-branches \
                   --root . --filter "src/app/" --exclude ".*moc_.*|.*qrc_.*" \
                   --fail-under-line 75
@@ -323,37 +366,37 @@ jobs:
       - name: Install Flatpak and org.kde.Sdk//6.11
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder
-          flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak install -y --noninteractive flathub \
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils debugedit librsvg2-common
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub \
             org.kde.Platform//6.11 \
             org.kde.Sdk//6.11
 
       - name: Build and test under org.kde.Sdk//6.11
         run: |
           if [ -f packaging/flatpak/io.github.jatkeshave.QLogg.yml ]; then
-            flatpak-builder --repo=repo --force-clean build-flatpak \
+            flatpak-builder --user --repo=repo --force-clean build-flatpak \
               packaging/flatpak/io.github.jatkeshave.QLogg.yml
-            flatpak-builder --stop-at=qlogg --force-clean build-flatpak-sdk \
+            flatpak-builder --user --stop-at=qlogg --force-clean build-flatpak-sdk \
               packaging/flatpak/io.github.jatkeshave.QLogg.yml
             flatpak build --share=ipc --nofilesystem=host --filesystem="$PWD" build-flatpak-sdk \
               env QT_QPA_PLATFORM=offscreen \
               CMAKE_PREFIX_PATH="/app:/usr" \
               PKG_CONFIG_PATH="/app/lib/pkgconfig:/app/lib64/pkgconfig:/app/share/pkgconfig" \
-              bash -euo pipefail -c '
-                cd "$1"
-                cmake -S . -B build/flatpak-kde611-tests -G Ninja \
-                  -DCMAKE_BUILD_TYPE=Release \
-                  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-                  -DQLOGG_FLATPAK_BUILD=ON \
-                  -DQLOGG_ENABLE_VECTORSCAN=ON \
-                  -DQLOGG_BUILD_TESTS=ON \
-                  -DQLOGG_BUILD_BENCHMARKS=OFF \
-                  -DQLOGG_WARNINGS_AS_ERRORS=ON
-                cmake --build build/flatpak-kde611-tests
-                ctest --test-dir build/flatpak-kde611-tests --output-on-failure
-              ' _ "$PWD"
+              bash -euo pipefail -s "$PWD" <<'EOF'
+          cd "$1"
+          cmake -S . -B build/flatpak-kde611-tests -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            -DQLOGG_FLATPAK_BUILD=ON \
+            -DQLOGG_ENABLE_VECTORSCAN=ON \
+            -DQLOGG_BUILD_TESTS=ON \
+            -DQLOGG_BUILD_BENCHMARKS=OFF \
+            -DQLOGG_WARNINGS_AS_ERRORS=ON
+          cmake --build build/flatpak-kde611-tests
+          ctest --test-dir build/flatpak-kde611-tests --output-on-failure
+          EOF
           else
-            flatpak run --filesystem="$PWD" --command=bash org.kde.Sdk//6.11 \
+            flatpak run --user --filesystem="$PWD" --command=bash org.kde.Sdk//6.11 \
               -c "cmake --preset ci-release && cmake --build --preset ci-release && ctest --preset ci-release --output-on-failure"
           fi

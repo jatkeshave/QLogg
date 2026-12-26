@@ -22,6 +22,7 @@ public:
     [[nodiscard]] bool contains(LineNumber line) const;
     [[nodiscard]] std::optional<LineNumber> nextAfter(LineNumber line) const;
     [[nodiscard]] std::optional<LineNumber> prevBefore(LineNumber line) const;
+    [[nodiscard]] bool empty() const;
     [[nodiscard]] std::vector<LineNumber> all() const;
 
     // Removes all bookmarks at or beyond totalLines.

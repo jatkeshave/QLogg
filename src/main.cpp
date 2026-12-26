@@ -161,7 +161,7 @@ int main(int argc, char* argv[]) {
     static_cast<void>(qlogg::core::StagingDir::cleanupOrphans());
     loadBundledFontsAndCjkFallbacks();
 
-    qlogg::app::ApplicationController appController;
+    qlogg::app::ApplicationController appController(nullptr);
     qlogg::app::ApplicationController::setInstance(&appController);
     qlogg::app::PreferencesController::setInstance(appController.preferencesController());
     qlogg::app::HighlightersController::setInstance(appController.highlightersController());

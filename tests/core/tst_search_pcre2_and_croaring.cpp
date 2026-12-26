@@ -1691,6 +1691,42 @@ private slots:
             QVERIFY(twoNeg[1] > 0.0F);
         }
     }
+
+    void threadLocalMatchDataGrowsForManyCaptures() {
+        Pcre2SearchBackend backend;
+
+        // First compile and run a 0-capture pattern on this thread.
+        SearchQuery q0{"ERROR", false, true, false, false};
+        QVERIFY(isOk(backend.compile(q0)));
+        std::vector<HighlightSpan> spans;
+        QVERIFY(isOk(backend.extractVisibleSpans("INFO ERROR tail", spans)));
+        QCOMPARE(spans.size(), std::size_t{1U});
+
+        // Now compile and run a 20-capture-group pattern on the same thread; matchData must grow.
+        std::string pat20;
+        for (int i = 0; i < 20; ++i) {
+            if (i > 0) {
+                pat20.push_back('-');
+            }
+            pat20.append("([a-z])");
+        }
+        SearchQuery q20{pat20, true, true, false, false};
+        QVERIFY(isOk(backend.compile(q20)));
+        const std::string line = "a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p-q-r-s-t";
+        std::vector<LineNumber> hits;
+        QVERIFY(isOk(backend.scanSingleLine(line, 42, true, [&](LineNumber ln, MatchOutcome out) {
+            if (out == MatchOutcome::Matched) {
+                hits.push_back(ln);
+            }
+        })));
+        QCOMPARE(hits, std::vector<LineNumber>({42}));
+
+        spans.clear();
+        QVERIFY(isOk(backend.extractVisibleSpans(line, spans)));
+        QCOMPARE(spans.size(), std::size_t{1U});
+        QCOMPARE(spans[0].startByte, 0U);
+        QCOMPARE(spans[0].lengthBytes, static_cast<std::uint32_t>(line.size()));
+    }
 };
 
 QTEST_GUILESS_MAIN(SearchPcre2AndCroaringTest)

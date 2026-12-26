@@ -109,6 +109,7 @@ namespace {
                 ConfigStore::clampMonoFontSizePx(config.view.monoFontSizePx));
     view.insert(QStringLiteral("wrapLines"), config.view.wrapLines);
     view.insert(QStringLiteral("showLineNumbers"), config.view.showLineNumbers);
+    view.insert(QStringLiteral("showOverviewBar"), config.view.showOverviewBar);
     view.insert(QStringLiteral("splitRatio"), ConfigStore::clampSplitRatio(config.view.splitRatio));
     root.insert(QStringLiteral("view"), view);
 
@@ -154,6 +155,8 @@ namespace {
         highlighterSets.append(setObj);
     }
     root.insert(QStringLiteral("highlighterSets"), highlighterSets);
+    root.insert(QStringLiteral("activeHighlighterId"), config.activeHighlighterId);
+    root.insert(QStringLiteral("highlighterDisabled"), config.highlighterDisabled);
 
     QJsonArray predefinedFilters;
     for (const PredefinedFilterConfig& filter : config.predefinedFilters) {
@@ -222,6 +225,10 @@ namespace {
         if (view.contains(QStringLiteral("showLineNumbers"))) {
             cfg.view.showLineNumbers =
                 view.value(QStringLiteral("showLineNumbers")).toBool(cfg.view.showLineNumbers);
+        }
+        if (view.contains(QStringLiteral("showOverviewBar"))) {
+            cfg.view.showOverviewBar =
+                view.value(QStringLiteral("showOverviewBar")).toBool(cfg.view.showOverviewBar);
         }
         if (view.contains(QStringLiteral("splitRatio"))) {
             cfg.view.splitRatio = ConfigStore::clampSplitRatio(
@@ -292,6 +299,13 @@ namespace {
             sets.append(std::move(set));
         }
         cfg.highlighterSets = std::move(sets);
+    }
+
+    if (root.contains(QStringLiteral("activeHighlighterId"))) {
+        cfg.activeHighlighterId = root.value(QStringLiteral("activeHighlighterId")).toString();
+    }
+    if (root.contains(QStringLiteral("highlighterDisabled"))) {
+        cfg.highlighterDisabled = root.value(QStringLiteral("highlighterDisabled")).toBool(false);
     }
 
     if (const QJsonValue pfVal = root.value(QStringLiteral("predefinedFilters")); pfVal.isArray()) {
@@ -780,8 +794,12 @@ int ConfigStore::clampCacheQuotaGiB(int gib) noexcept {
 }
 
 QString ConfigStore::normalizeTheme(const QString& theme) {
-    if (theme.trimmed().compare(QLatin1String("light"), Qt::CaseInsensitive) == 0) {
+    const QString trimmed = theme.trimmed();
+    if (trimmed.compare(QLatin1String("light"), Qt::CaseInsensitive) == 0) {
         return QStringLiteral("light");
+    }
+    if (trimmed.compare(QLatin1String("system"), Qt::CaseInsensitive) == 0) {
+        return QStringLiteral("system");
     }
     return QStringLiteral("dark");
 }

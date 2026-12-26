@@ -38,10 +38,11 @@ public:
     using SearchEngineProbeFn = std::function<SearchEngineProbeResult()>;
     using PortalStateProbeFn = std::function<bool()>;
 
-    explicit DiagnosticsReporter(QObject* parent = nullptr);
-    DiagnosticsReporter(qlogg::core::ChunkCacheCoordinator& chunkCache,
-                        const ConfigStore& configStore, SearchEngineProbeFn searchProbe = {},
-                        QObject* parent = nullptr);
+    // No default argument: Qt 6.8 QML_SINGLETON ignores create() if default-constructible.
+    explicit DiagnosticsReporter(QObject* parent);
+    explicit DiagnosticsReporter(qlogg::core::ChunkCacheCoordinator& chunkCache,
+                                 const ConfigStore& configStore,
+                                 SearchEngineProbeFn searchProbe = {}, QObject* parent = nullptr);
     ~DiagnosticsReporter() override;
 
     DiagnosticsReporter(const DiagnosticsReporter&) = delete;

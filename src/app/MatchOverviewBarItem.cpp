@@ -33,12 +33,12 @@ void MatchOverviewBarItem::setTabController(LogTabController* tab) {
     }
     m_tab = tab;
     if (m_tab) {
-        connect(m_tab, &LogTabController::matchSetUpdated, this, [this]() { update(); });
-        connect(m_tab, &LogTabController::bookmarksChanged, this, [this]() { update(); });
-        connect(m_tab, &LogTabController::totalLinesChanged, this, [this]() { update(); });
+        connect(m_tab, &LogTabController::matchSetUpdated, this, [this]() { polish(); });
+        connect(m_tab, &LogTabController::bookmarksChanged, this, [this]() { polish(); });
+        connect(m_tab, &LogTabController::totalLinesChanged, this, [this]() { polish(); });
     }
     emit tabControllerChanged();
-    update();
+    polish();
 }
 
 void MatchOverviewBarItem::setTopLine(qint64 line) {
@@ -47,7 +47,7 @@ void MatchOverviewBarItem::setTopLine(qint64 line) {
     }
     m_topLine = std::max<qint64>(0, line);
     emit topLineChanged();
-    update();
+    polish();
 }
 
 void MatchOverviewBarItem::setTotalLines(qint64 lines) {
@@ -56,7 +56,7 @@ void MatchOverviewBarItem::setTotalLines(qint64 lines) {
     }
     m_totalLines = std::max<qint64>(0, lines);
     emit totalLinesChanged();
-    update();
+    polish();
 }
 
 void MatchOverviewBarItem::setVisibleLineCount(int count) {
@@ -65,7 +65,7 @@ void MatchOverviewBarItem::setVisibleLineCount(int count) {
     }
     m_visibleLineCount = std::max(1, count);
     emit visibleLineCountChanged();
-    update();
+    polish();
 }
 
 void MatchOverviewBarItem::setBarBackgroundColor(const QColor& c) {
@@ -74,7 +74,7 @@ void MatchOverviewBarItem::setBarBackgroundColor(const QColor& c) {
     }
     m_barBgColor = c;
     emit colorsChanged();
-    update();
+    polish();
 }
 
 void MatchOverviewBarItem::setMatchColor(const QColor& c) {
@@ -83,7 +83,7 @@ void MatchOverviewBarItem::setMatchColor(const QColor& c) {
     }
     m_matchColor = c;
     emit colorsChanged();
-    update();
+    polish();
 }
 
 void MatchOverviewBarItem::setBookmarkColor(const QColor& c) {
@@ -92,7 +92,7 @@ void MatchOverviewBarItem::setBookmarkColor(const QColor& c) {
     }
     m_bookmarkColor = c;
     emit colorsChanged();
-    update();
+    polish();
 }
 
 void MatchOverviewBarItem::setViewportBorderColor(const QColor& c) {
@@ -101,7 +101,7 @@ void MatchOverviewBarItem::setViewportBorderColor(const QColor& c) {
     }
     m_viewportBorderColor = c;
     emit colorsChanged();
-    update();
+    polish();
 }
 
 void MatchOverviewBarItem::setOutlineColor(const QColor& c) {
@@ -110,6 +110,10 @@ void MatchOverviewBarItem::setOutlineColor(const QColor& c) {
     }
     m_outlineColor = c;
     emit colorsChanged();
+    polish();
+}
+
+void MatchOverviewBarItem::updatePolish() {
     update();
 }
 
@@ -157,7 +161,7 @@ void MatchOverviewBarItem::paint(QPainter* painter) {
     }
 
     // Bookmark indicators
-    if (const auto marks = m_tab->lineMarks()) {
+    if (const auto marks = m_tab->lineMarks(); marks && !marks->empty()) {
         const auto allMarks = marks->all();
         for (const qlogg::core::LineNumber line : allMarks) {
             const double norm =

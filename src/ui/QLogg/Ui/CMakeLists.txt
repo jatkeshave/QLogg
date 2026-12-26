@@ -16,6 +16,12 @@ qt_add_qml_module(qlogg_ui
         TARGET qlogg_app
     QML_FILES
         DesignTokens.qml
+        QLoggButton.qml
+        QLoggIconButton.qml
+        QLoggTextField.qml
+        QLoggChip.qml
+        QLoggPageHeader.qml
+        QLoggCard.qml
         Main.qml
         NavigationRail.qml
         StatusBar.qml
@@ -60,6 +66,17 @@ qt_add_qml_module(qlogg_ui
         assets/icons/arrow-up.svg
         assets/icons/arrow-down.svg
         assets/icons/warning.svg
+        assets/icons/archive.svg
+        assets/icons/save.svg
+        assets/icons/check.svg
+        assets/icons/star-filled.svg
+        assets/icons/speed.svg
+        assets/icons/typography.svg
+        assets/icons/keyboard.svg
+        assets/icons/info.svg
+        assets/icons/edit.svg
+        assets/icons/wrap.svg
+        assets/icons/contrast.svg
 )
 
 target_link_libraries(qlogg_ui

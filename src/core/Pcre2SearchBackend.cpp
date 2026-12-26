@@ -25,6 +25,8 @@ constexpr PCRE2_SIZE kJitStackMaxBytes = 1024ULL * 1024ULL;
 struct ThreadMatchContext {
     pcre2_match_context_8* matchCtx = nullptr;
     pcre2_jit_stack_8* jitStack = nullptr;
+    pcre2_match_data_8* matchData = nullptr;
+    std::uint32_t matchDataOvectorPairs = 0U;
 
     ThreadMatchContext() {
         matchCtx = pcre2_match_context_create_8(nullptr);
@@ -35,12 +37,32 @@ struct ThreadMatchContext {
     }
 
     ~ThreadMatchContext() {
+        if (matchData != nullptr) {
+            pcre2_match_data_free_8(matchData);
+        }
         if (matchCtx != nullptr) {
             pcre2_match_context_free_8(matchCtx);
         }
         if (jitStack != nullptr) {
             pcre2_jit_stack_free_8(jitStack);
         }
+    }
+
+    [[nodiscard]] pcre2_match_data_8* ensureMatchData(std::uint32_t requiredPairs) noexcept {
+        const std::uint32_t pairs = std::max(1U, requiredPairs);
+        if (matchData != nullptr && matchDataOvectorPairs >= pairs) {
+            return matchData;
+        }
+        pcre2_match_data_8* next = pcre2_match_data_create_8(pairs, nullptr);
+        if (next == nullptr) {
+            return nullptr;
+        }
+        if (matchData != nullptr) {
+            pcre2_match_data_free_8(matchData);
+        }
+        matchData = next;
+        matchDataOvectorPairs = pairs;
+        return matchData;
     }
 
     ThreadMatchContext(const ThreadMatchContext&) = delete;
@@ -51,16 +73,6 @@ ThreadMatchContext& threadMatchContext() {
     thread_local ThreadMatchContext ctx;
     return ctx;
 }
-
-struct MatchDataDeleter {
-    void operator()(pcre2_match_data_8* data) const noexcept {
-        if (data != nullptr) {
-            pcre2_match_data_free_8(data);
-        }
-    }
-};
-
-using MatchDataPtr = std::unique_ptr<pcre2_match_data_8, MatchDataDeleter>;
 
 [[nodiscard]] std::string formatPcre2Error(int errorCode) {
     std::string buf(256, '\0');
@@ -412,17 +424,16 @@ Result<> Pcre2SearchBackend::scanSingleLine(std::string_view lineUtf8, LineNumbe
     pcre2_set_depth_limit_8(tctx.matchCtx, kStage1DepthLimit);
     pcre2_set_heap_limit_8(tctx.matchCtx, kStage1HeapLimitKiB);
 
-    MatchDataPtr matchData(pcre2_match_data_create_8(impl_->ovectorPairs, nullptr));
-    if (!matchData) {
+    pcre2_match_data_8* matchData = tctx.ensureMatchData(impl_->ovectorPairs);
+    if (matchData == nullptr) {
         return makeError(ErrorCode::IoError, "Failed to allocate PCRE2 match data.");
     }
 
     const std::string_view cleanLine = stripSingleTrailingCr(lineUtf8);
     const std::uint32_t matchOptions = utf8Validated ? PCRE2_NO_UTF_CHECK : 0U;
 
-    const int rc =
-        pcre2_match_8(impl_->code, reinterpret_cast<PCRE2_SPTR8>(cleanLine.data()),
-                      cleanLine.size(), 0U, matchOptions, matchData.get(), tctx.matchCtx);
+    const int rc = pcre2_match_8(impl_->code, reinterpret_cast<PCRE2_SPTR8>(cleanLine.data()),
+                                 cleanLine.size(), 0U, matchOptions, matchData, tctx.matchCtx);
     if (rc >= 0) {
         if (sink) {
             sink(lineNumber, MatchOutcome::Matched);
@@ -457,8 +468,8 @@ Result<> Pcre2SearchBackend::scanValidatedUtf8Block(std::string_view utf8Block,
     pcre2_set_depth_limit_8(tctx.matchCtx, kStage1DepthLimit);
     pcre2_set_heap_limit_8(tctx.matchCtx, kStage1HeapLimitKiB);
 
-    MatchDataPtr matchData(pcre2_match_data_create_8(impl_->ovectorPairs, nullptr));
-    if (!matchData) {
+    pcre2_match_data_8* matchData = tctx.ensureMatchData(impl_->ovectorPairs);
+    if (matchData == nullptr) {
         return makeError(ErrorCode::IoError, "Failed to allocate PCRE2 match data.");
     }
 
@@ -475,7 +486,7 @@ Result<> Pcre2SearchBackend::scanValidatedUtf8Block(std::string_view utf8Block,
 
         const int rc =
             pcre2_match_8(impl_->code, reinterpret_cast<PCRE2_SPTR8>(cleanLine.data()),
-                          cleanLine.size(), 0U, PCRE2_NO_UTF_CHECK, matchData.get(), tctx.matchCtx);
+                          cleanLine.size(), 0U, PCRE2_NO_UTF_CHECK, matchData, tctx.matchCtx);
         if (rc >= 0) {
             if (sink) {
                 sink(lineNum, MatchOutcome::Matched);
@@ -510,8 +521,8 @@ Result<> Pcre2SearchBackend::scanBlock(std::string_view utf8Block, LineNumber fi
     pcre2_set_depth_limit_8(tctx.matchCtx, kStage1DepthLimit);
     pcre2_set_heap_limit_8(tctx.matchCtx, kStage1HeapLimitKiB);
 
-    MatchDataPtr matchData(pcre2_match_data_create_8(impl_->ovectorPairs, nullptr));
-    if (!matchData) {
+    pcre2_match_data_8* matchData = tctx.ensureMatchData(impl_->ovectorPairs);
+    if (matchData == nullptr) {
         return makeError(ErrorCode::IoError, "Failed to allocate PCRE2 match data.");
     }
 
@@ -527,7 +538,7 @@ Result<> Pcre2SearchBackend::scanBlock(std::string_view utf8Block, LineNumber fi
         const LineNumber lineNum = firstLine + static_cast<LineNumber>(i);
 
         const int rc = pcre2_match_8(impl_->code, reinterpret_cast<PCRE2_SPTR8>(cleanLine.data()),
-                                     cleanLine.size(), 0U, 0U, matchData.get(), tctx.matchCtx);
+                                     cleanLine.size(), 0U, 0U, matchData, tctx.matchCtx);
         if (rc >= 0) {
             if (sink) {
                 sink(lineNum, MatchOutcome::Matched);
@@ -558,8 +569,8 @@ Result<> Pcre2SearchBackend::extractVisibleSpans(std::string_view lineUtf8,
     pcre2_set_depth_limit_8(tctx.matchCtx, kStage2DepthLimit);
     pcre2_set_heap_limit_8(tctx.matchCtx, kStage2HeapLimitKiB);
 
-    MatchDataPtr matchData(pcre2_match_data_create_8(impl_->ovectorPairs, nullptr));
-    if (!matchData) {
+    pcre2_match_data_8* matchData = tctx.ensureMatchData(impl_->ovectorPairs);
+    if (matchData == nullptr) {
         return makeError(ErrorCode::IoError, "Failed to allocate PCRE2 match data.");
     }
 
@@ -568,9 +579,9 @@ Result<> Pcre2SearchBackend::extractVisibleSpans(std::string_view lineUtf8,
 
     std::size_t startOffset = 0U;
     while (startOffset <= cleanLine.size()) {
-        const int rc = pcre2_match_8(impl_->code, reinterpret_cast<PCRE2_SPTR8>(cleanLine.data()),
-                                     cleanLine.size(), startOffset, matchOptions, matchData.get(),
-                                     tctx.matchCtx);
+        const int rc =
+            pcre2_match_8(impl_->code, reinterpret_cast<PCRE2_SPTR8>(cleanLine.data()),
+                          cleanLine.size(), startOffset, matchOptions, matchData, tctx.matchCtx);
         if (rc == PCRE2_ERROR_NOMATCH) {
             break;
         }
@@ -581,7 +592,7 @@ Result<> Pcre2SearchBackend::extractVisibleSpans(std::string_view lineUtf8,
             return makeError(ErrorCode::InvalidRegex, formatPcre2Error(rc));
         }
 
-        const PCRE2_SIZE* ovector = pcre2_get_ovector_pointer_8(matchData.get());
+        const PCRE2_SIZE* ovector = pcre2_get_ovector_pointer_8(matchData);
         const std::size_t matchStart = ovector[0];
         const std::size_t matchEnd = ovector[1];
         if (matchEnd > matchStart) {

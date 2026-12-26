@@ -235,6 +235,9 @@ public:
     [[nodiscard]] bool isEscalatedToFolderPortal() const noexcept {
         return m_res && m_res->folderPortalDirFd.isValid();
     }
+    [[nodiscard]] std::uint64_t searchRevision() const noexcept {
+        return m_publishedSearchRevision;
+    }
 
     Q_INVOKABLE void setEncodingOverride(const QString& encodingName);
     Q_INVOKABLE void jumpToLine(qint64 oneBasedLine);
@@ -380,6 +383,8 @@ private:
     std::string m_pendingPortalBasename;
     QString m_pendingPortalDisplayPath;
     bool m_hasActiveSearchQuery = false;
+    std::uint64_t m_searchRevision = 0;
+    std::uint64_t m_publishedSearchRevision = 0;
 };
 
 } // namespace qlogg::app

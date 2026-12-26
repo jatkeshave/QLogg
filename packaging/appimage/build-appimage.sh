@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Builds, audits, and smoke-tests a portable QLogg AppImage inside the pinned
-# Ubuntu 22.04 LTS (glibc 2.35) + Qt 6.8.3 LTS toolchain container on x86_64
-# and aarch64.
+# Ubuntu 22.04 LTS (x86_64, glibc 2.35) or Ubuntu 24.04 LTS (aarch64,
+# glibc 2.39) + Qt 6.8.3 LTS toolchain container.
 
 set -euo pipefail
 
@@ -295,9 +295,11 @@ assert_ldd_bundled 'libzstd\.so' "libzstd.so*" "${QLOGG_LDD}"
 assert_ldd_bundled 'liblzma\.so' "liblzma.so*" "${QLOGG_LDD}"
 assert_ldd_bundled 'libbz2\.so' "libbz2.so*" "${QLOGG_LDD}"
 
-# 6. Full-AppDir objdump -T symbol ceiling gate (GLIBC <= 2.35, GLIBCXX <= 3.4.30).
+# 6. Full-AppDir objdump -T symbol ceiling gate
+#    (x86_64: GLIBC <= 2.35, GLIBCXX <= 3.4.30;
+#     aarch64: GLIBC <= 2.39, GLIBCXX <= 3.4.32).
 echo "==> Auditing ELF symbol versions across AppDir/usr/{bin,lib,plugins,qml}..."
-python3 - "${APPDIR}" <<'PY'
+python3 - "${APPDIR}" "${ARCH}" <<'PY'
 import os
 import re
 import subprocess
@@ -305,8 +307,15 @@ import sys
 from pathlib import Path
 
 appdir = Path(sys.argv[1])
-max_glibc = (2, 35)
-max_glibcxx = (3, 4, 30)
+arch = sys.argv[2]
+if arch == "aarch64":
+    max_glibc = (2, 39)
+    max_glibcxx = (3, 4, 32)
+else:
+    max_glibc = (2, 35)
+    max_glibcxx = (3, 4, 30)
+max_glibc_str = ".".join(map(str, max_glibc))
+max_glibcxx_str = ".".join(map(str, max_glibcxx))
 
 scan_roots = [
     appdir / "usr" / "bin",
@@ -375,20 +384,22 @@ for elf in elf_files:
             if ver > highest_glibc:
                 highest_glibc = ver
             if ver > max_glibc:
-                violations.append(f"{rel}: requires GLIBC_{ver_str} > GLIBC_2.35 ({line.strip()})")
+                violations.append(
+                    f"{rel}: requires GLIBC_{ver_str} > GLIBC_{max_glibc_str} ({line.strip()})"
+                )
         for ver_str in glibcxx_re.findall(line):
             ver = tuple(int(p) for p in ver_str.split("."))
             if ver > highest_glibcxx:
                 highest_glibcxx = ver
             if ver > max_glibcxx:
                 violations.append(
-                    f"{rel}: requires GLIBCXX_{ver_str} > GLIBCXX_3.4.30 ({line.strip()})"
+                    f"{rel}: requires GLIBCXX_{ver_str} > GLIBCXX_{max_glibcxx_str} ({line.strip()})"
                 )
 
 print(
-    f"    Scanned {len(elf_files)} ELF files: "
-    f"max GLIBC={'.'.join(map(str, highest_glibc))} (limit <= 2.35), "
-    f"max GLIBCXX={'.'.join(map(str, highest_glibcxx))} (limit <= 3.4.30)"
+    f"    Scanned {len(elf_files)} ELF files ({arch}): "
+    f"max GLIBC={'.'.join(map(str, highest_glibc))} (limit <= {max_glibc_str}), "
+    f"max GLIBCXX={'.'.join(map(str, highest_glibcxx))} (limit <= {max_glibcxx_str})"
 )
 
 if violations:

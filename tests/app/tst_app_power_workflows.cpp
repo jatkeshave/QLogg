@@ -374,7 +374,7 @@ void TstAppPowerWorkflows::xmlFormatterLimitsAndSecurity() {
 void TstAppPowerWorkflows::scratchpadPipelineStagesErrorRetentionAndPreviewCap() {
     // 1. <= 16 stages cap on both controller and runPipeline().
     {
-        ScratchpadPipelineController ctrl;
+        ScratchpadPipelineController ctrl(nullptr);
         for (int i = 0; i < ScratchpadPipelineController::kMaxStages; ++i) {
             QVERIFY(ctrl.addStage(QStringLiteral("url")));
         }
@@ -422,7 +422,7 @@ void TstAppPowerWorkflows::scratchpadPipelineStagesErrorRetentionAndPreviewCap()
         const auto bigLen =
             static_cast<qsizetype>(ScratchpadPipelineController::kMaxPreviewBytes + 4096U);
         const QString bigText(bigLen, QLatin1Char('X'));
-        ScratchpadPipelineController ctrl;
+        ScratchpadPipelineController ctrl(nullptr);
         ctrl.setRawInput(bigText);
         ctrl.waitForIdle();
 
@@ -1059,7 +1059,7 @@ void TstAppPowerWorkflows::scratchpadPipelineAllTransformsControlsAndLimits() {
     // 4. Controller lifecycle: create singleton, moveStage, removeStage, clearStages,
     //    applyDetectedFormat, cancel, clear, clipboard helpers, saveToFile error paths.
     {
-        ScratchpadPipelineController ctrl;
+        ScratchpadPipelineController ctrl(nullptr);
         ScratchpadPipelineController::setInstance(&ctrl);
         QCOMPARE(ScratchpadPipelineController::instance(), &ctrl);
         QCOMPARE(ScratchpadPipelineController::create(nullptr, nullptr), &ctrl);
@@ -1235,7 +1235,7 @@ void TstAppPowerWorkflows::predefinedFiltersValidationErrorsAndMetaEdgeCases() {
     // reloadFromStore()
     pf.reloadFromStore();
     // Standalone default-constructed instance check
-    PredefinedFiltersController standalone;
+    PredefinedFiltersController standalone(nullptr);
     standalone.reloadFromStore(); // no-op when m_configStore == nullptr
     QVERIFY(standalone.quotaBytes() > 0);
 
@@ -1417,7 +1417,7 @@ void TstAppPowerWorkflows::highlightersControllerCrudAndImportErrors() {
     QVERIFY(!hl.exportJson(QUrl::fromLocalFile(blocker + QStringLiteral("/out.json"))));
 
     // Default-constructed standalone controller
-    HighlightersController standalone;
+    HighlightersController standalone(nullptr);
     standalone.reloadFromStore(); // no-op when m_configStore == nullptr
     QCOMPARE(standalone.ruleSets().size(), 1);
 

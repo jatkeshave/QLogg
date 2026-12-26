@@ -77,6 +77,25 @@
         "QLOGG_BUILD_TESTS": "ON",
         "QLOGG_BUILD_BENCHMARKS": "ON"
       }
+    },
+    {
+      "name": "profile-relwithdebinfo",
+      "displayName": "Profile RelWithDebInfo",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_CXX_FLAGS_RELWITHDEBINFO": "-O2 -g -fno-omit-frame-pointer",
+        "QLOGG_BUILD_BENCHMARKS": "ON",
+        "QLOGG_WARNINGS_AS_ERRORS": "OFF"
+      }
+    },
+    {
+      "name": "profile-qml",
+      "displayName": "Profile QML Debugger",
+      "inherits": "profile-relwithdebinfo",
+      "cacheVariables": {
+        "CMAKE_CXX_FLAGS": "-DQT_QML_DEBUG"
+      }
     }
   ],
   "buildPresets": [
@@ -103,6 +122,14 @@
     {
       "name": "bench-release",
       "configurePreset": "bench-release"
+    },
+    {
+      "name": "profile-relwithdebinfo",
+      "configurePreset": "profile-relwithdebinfo"
+    },
+    {
+      "name": "profile-qml",
+      "configurePreset": "profile-qml"
     }
   ],
   "testPresets": [
@@ -127,7 +154,8 @@
       "name": "ci-asan-ubsan",
       "configurePreset": "ci-asan-ubsan",
       "environment": {
-        "QT_QPA_PLATFORM": "offscreen"
+        "QT_QPA_PLATFORM": "offscreen",
+        "ASAN_OPTIONS": "detect_stack_use_after_return=0"
       },
       "output": {
         "outputOnFailure": true

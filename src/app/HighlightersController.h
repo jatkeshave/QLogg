@@ -49,7 +49,8 @@ public:
     static constexpr int kMaxPatternBytes = 512;
     static constexpr qint64 kMaxImportBytes = 1024 * 1024;
 
-    explicit HighlightersController(QObject* parent = nullptr);
+    // No default argument: Qt 6.8 QML_SINGLETON ignores create() if default-constructible.
+    explicit HighlightersController(QObject* parent);
     explicit HighlightersController(ConfigStore& configStore, QObject* parent = nullptr);
     ~HighlightersController() override;
 

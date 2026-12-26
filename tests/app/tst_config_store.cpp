@@ -127,11 +127,14 @@ private slots:
         cfg.view.monoFontSizePx = 16;
         cfg.view.wrapLines = true;
         cfg.view.showLineNumbers = false;
+        cfg.view.showOverviewBar = false;
         cfg.view.splitRatio = 0.45;
         cfg.encoding.defaultFallback = QStringLiteral("Shift_JIS");
         cfg.encoding.pollIntervalMs = 1000;
         cfg.archives.cacheQuotaGiB = 16;
         cfg.shortcuts.insert(QStringLiteral("open"), QStringLiteral("Ctrl+Shift+O"));
+        cfg.activeHighlighterId = QStringLiteral("custom-set");
+        cfg.highlighterDisabled = true;
         cfg.favorites.append(FavoriteEntryConfig{QStringLiteral("/var/log/syslog"), false});
 
         QString err;
@@ -154,11 +157,16 @@ private slots:
         QCOMPARE(loaded.view.monoFontSizePx, 16);
         QCOMPARE(loaded.view.wrapLines, true);
         QCOMPARE(loaded.view.showLineNumbers, false);
+        QCOMPARE(loaded.view.showOverviewBar, false);
         QVERIFY(qFuzzyCompare(loaded.view.splitRatio, 0.45));
+        QCOMPARE(ConfigStore::normalizeTheme(QStringLiteral("system")), QStringLiteral("system"));
+        QCOMPARE(ConfigStore::normalizeTheme(QStringLiteral("SYSTEM")), QStringLiteral("system"));
         QCOMPARE(loaded.encoding.defaultFallback, QStringLiteral("Shift_JIS"));
         QCOMPARE(loaded.encoding.pollIntervalMs, 1000);
         QCOMPARE(loaded.archives.cacheQuotaGiB, 16);
         QCOMPARE(loaded.shortcuts.value(QStringLiteral("open")), QStringLiteral("Ctrl+Shift+O"));
+        QCOMPARE(loaded.activeHighlighterId, QStringLiteral("custom-set"));
+        QCOMPARE(loaded.highlighterDisabled, true);
         QCOMPARE(loaded.favorites.size(), 1);
         QCOMPARE(loaded.favorites.first().path, QStringLiteral("/var/log/syslog"));
     }

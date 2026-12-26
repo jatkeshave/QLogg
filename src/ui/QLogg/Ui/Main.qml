@@ -26,6 +26,49 @@ ApplicationWindow {
         return prefs !== null && prefs.recordingShortcut;
     }
 
+    readonly property string statusContextLeft: {
+        switch (ApplicationController.activeScreen) {
+        case 1:
+            {
+                const appliedName = ApplicationController.activeHighlighterName;
+                const editName = HighlightersController.activeSetName;
+                const appliedText = appliedName.length > 0 ? appliedName : qsTr("Off");
+                return editName.length > 0 ? qsTr("Applied to logs: %1 · Editing: %2").arg(appliedText).arg(editName) : qsTr("Applied to logs: %1").arg(appliedText);
+            }
+        case 2:
+            return qsTr("Scratchpad pipeline · %1 stages").arg(ScratchpadPipelineController.stages.length);
+        case 3:
+            return qsTr("%1 predefined filters · %2 pinned favorites").arg(PredefinedFiltersController.filters.length).arg(PredefinedFiltersController.favorites.length);
+        case 4:
+            return qsTr("Qt 6.8 · QLogg %1").arg(PreferencesController.appVersion);
+        default:
+            return "";
+        }
+    }
+
+    readonly property string statusContextRight: {
+        switch (ApplicationController.activeScreen) {
+        case 1:
+            return qsTr("Schema v1 · %1 rules/set max").arg(HighlightersController.maxRulesPerSet);
+        case 2:
+            return qsTr("UTF-8 · 16 MiB/stage cap");
+        case 3:
+            return qsTr("Archive cache: %1 / %2").arg(PredefinedFiltersController.usedText).arg(PredefinedFiltersController.quotaText);
+        case 4:
+            return PreferencesController.configReadOnly ? qsTr("config.json (read-only)") : qsTr("config.json (schema v%1)").arg(PreferencesController.configSchemaVersion);
+        default:
+            return "";
+        }
+    }
+
+    function formatInteger(value) {
+        const n = Math.trunc(Number(value));
+        if (!Number.isFinite(n)) {
+            return "0";
+        }
+        return n.toLocaleString(Qt.locale(), "f", 0);
+    }
+
     function resolvedSequences(actionId, revision) {
         if (revision < 0) {
             return [];
@@ -72,9 +115,8 @@ ApplicationWindow {
         target: DesignTokens
 
         function onIsDarkChanged() {
-            const expectedTheme = DesignTokens.isDark ? "dark" : "light";
-            if (PreferencesController.theme !== expectedTheme) {
-                PreferencesController.theme = expectedTheme;
+            if (DesignTokens.isDark !== PreferencesController.isDarkTheme) {
+                PreferencesController.theme = DesignTokens.isDark ? "dark" : "light";
             }
         }
     }
@@ -85,10 +127,7 @@ ApplicationWindow {
         enabled: !window.shortcutsSuspended
         onActivated: {
             ApplicationController.setActiveScreen(0);
-            const viewer = screenLoader.item as MainLogViewerScreen;
-            if (viewer) {
-                viewer.openFileDialog();
-            }
+            mainViewer.openFileDialog();
         }
     }
 
@@ -109,10 +148,7 @@ ApplicationWindow {
         enabled: !window.shortcutsSuspended && window.activeTab !== null
         onActivated: {
             ApplicationController.setActiveScreen(0);
-            const viewer = screenLoader.item as MainLogViewerScreen;
-            if (viewer) {
-                viewer.focusSearch();
-            }
+            mainViewer.focusSearch();
         }
     }
 
@@ -156,10 +192,7 @@ ApplicationWindow {
         sequences: window.resolvedSequences("sendToScratchpad", window.shortcutsRevision)
         enabled: !window.shortcutsSuspended && window.activeTab !== null
         onActivated: {
-            const viewer = screenLoader.item as MainLogViewerScreen;
-            if (viewer) {
-                viewer.sendCurrentToScratchpad();
-            }
+            mainViewer.sendCurrentToScratchpad();
         }
     }
 
@@ -199,16 +232,25 @@ ApplicationWindow {
                 }
             }
 
+            MainLogViewerScreen {
+                id: mainViewer
+
+                objectName: "mainViewerScreen"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                visible: ApplicationController.activeScreen === 0
+            }
+
             Loader {
                 id: screenLoader
 
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                visible: ApplicationController.activeScreen !== 0
+                active: ApplicationController.activeScreen !== 0
                 asynchronous: false
                 sourceComponent: {
                     switch (ApplicationController.activeScreen) {
-                    case 0:
-                        return mainViewerComponent;
                     case 1:
                         return highlightersComponent;
                     case 2:
@@ -218,7 +260,7 @@ ApplicationWindow {
                     case 4:
                         return preferencesComponent;
                     default:
-                        return mainViewerComponent;
+                        return null;
                     }
                 }
             }
@@ -226,9 +268,12 @@ ApplicationWindow {
 
         StatusBar {
             Layout.fillWidth: true
+            activeScreen: ApplicationController.activeScreen
+            contextLeftText: window.statusContextLeft
+            contextRightText: window.statusContextRight
             fileSummary: window.activeTab ? (window.activeTab.filePath + " (" + window.activeTab.fileSizeText + ")") : qsTr("No file open")
-            lineCountText: window.activeTab ? qsTr("%1 lines").arg(window.activeTab.totalLines) : qsTr("0 lines")
-            cursorText: window.activeTab ? qsTr("Ln %1, Col %2").arg(window.activeTab.cursorLine + 1).arg(window.activeTab.leftColumn + 1) : qsTr("Ln 1, Col 1")
+            lineCountText: window.activeTab ? qsTr("%1 lines").arg(window.formatInteger(window.activeTab.totalLines)) : qsTr("0 lines")
+            cursorText: window.activeTab ? qsTr("Ln %1, Col %2").arg(window.formatInteger(window.activeTab.cursorLine + 1)).arg(window.formatInteger(window.activeTab.leftColumn + 1)) : qsTr("Ln 1, Col 1")
             encodingText: window.activeTab ? window.activeTab.encodingName : "UTF-8"
             engineBadgeText: window.activeTab ? window.activeTab.search.engineBadgeText : qsTr("PCRE2-JIT")
             engineFallbackActive: window.activeTab ? window.activeTab.search.isFallbackActive : false
@@ -252,12 +297,6 @@ ApplicationWindow {
                 window.activeTab.jumpToLine(oneBasedLine);
             }
         }
-    }
-
-    Component {
-        id: mainViewerComponent
-
-        MainLogViewerScreen {}
     }
 
     Component {

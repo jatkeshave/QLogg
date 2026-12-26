@@ -40,6 +40,7 @@ private slots:
     void reopenFromDirectoryPaths();
     void multiChunkUnalignedReadsAndCursorEdgeCases();
     void cacheCoordinatorAllBranches();
+    void multiTabPerTabLruIsolation();
     void uniqueFdSemantics();
 };
 
@@ -747,6 +748,70 @@ void TestPreadByteSource::cacheCoordinatorAllBranches() {
     cache.releaseTab(20);
     QCOMPARE(cache.residentBytes(), kChunk);
     cache.releaseTab(21);
+    QCOMPARE(cache.residentBytes(), 0ULL);
+}
+
+void TestPreadByteSource::multiTabPerTabLruIsolation() {
+    ChunkCacheCoordinator cache;
+    constexpr std::size_t kChunk = ChunkCacheCoordinator::kChunkBytes;
+    cache.setGlobalCeilingBytes(10 * kChunk);
+    cache.setPerTabQuotaBytes(1, 2 * kChunk);
+    cache.setPerTabQuotaBytes(2, 2 * kChunk);
+    cache.setPerTabQuotaBytes(3, 2 * kChunk);
+    cache.setActiveTab(1);
+
+    auto makeBuf = [](std::byte fill) {
+        auto b = std::make_shared<ChunkBuffer>();
+        b->data.assign(kChunk, fill);
+        b->validBytes = kChunk;
+        return b;
+    };
+
+    auto loadChunk = [&](TabId tab, ByteOffset off, std::byte tag) -> std::byte {
+        auto res =
+            cache.acquireOrLoad(tab, off, [&](ByteOffset) -> Result<std::shared_ptr<ChunkBuffer>> {
+                return makeBuf(tag);
+            });
+        if (!isOk(res)) {
+            return std::byte{0xFF};
+        }
+        return std::get<std::shared_ptr<const ChunkBuffer>>(std::move(res))->data.front();
+    };
+
+    // Load 2 chunks into tabs 1, 2, 3 (total 6 chunks).
+    QCOMPARE(loadChunk(1, 0, std::byte{10}), std::byte{10});
+    QCOMPARE(loadChunk(1, kChunk, std::byte{11}), std::byte{11});
+    QCOMPARE(loadChunk(2, 0, std::byte{20}), std::byte{20});
+    QCOMPARE(loadChunk(2, kChunk, std::byte{21}), std::byte{21});
+    QCOMPARE(loadChunk(3, 0, std::byte{30}), std::byte{30});
+    QCOMPARE(loadChunk(3, kChunk, std::byte{31}), std::byte{31});
+    QCOMPARE(cache.residentBytes(), 6 * kChunk);
+
+    // Hit tab 1 offset 0 so offset kChunk becomes tab 1's LRU victim.
+    QCOMPARE(loadChunk(1, 0, std::byte{99}), std::byte{10});
+    // Loading 3rd chunk into tab 1 must evict tab 1 offset kChunk only (tabs 2 & 3 untouched).
+    QCOMPARE(loadChunk(1, 2 * kChunk, std::byte{12}), std::byte{12});
+    QCOMPARE(cache.residentBytes(), 6 * kChunk);
+    QCOMPARE(loadChunk(2, 0, std::byte{99}), std::byte{20});
+    QCOMPARE(loadChunk(3, 0, std::byte{99}), std::byte{30});
+    QCOMPARE(loadChunk(1, 0, std::byte{99}), std::byte{10});
+
+    // invalidateTabFromOffset(2, kChunk) drops only tab 2 offset kChunk.
+    cache.invalidateTabFromOffset(2, kChunk);
+    QCOMPARE(cache.residentBytes(), 5 * kChunk);
+    QCOMPARE(loadChunk(2, 0, std::byte{99}), std::byte{20});
+    QCOMPARE(loadChunk(3, kChunk, std::byte{99}), std::byte{31});
+
+    // clearTab(3) drops only tab 3's 2 chunks.
+    cache.clearTab(3);
+    QCOMPARE(cache.residentBytes(), 3 * kChunk);
+    QCOMPARE(loadChunk(1, 2 * kChunk, std::byte{99}), std::byte{12});
+
+    // releaseTab(1) drops only tab 1's 2 chunks; tab 2 offset 0 stays resident.
+    cache.releaseTab(1);
+    QCOMPARE(cache.residentBytes(), 1 * kChunk);
+    QCOMPARE(loadChunk(2, 0, std::byte{99}), std::byte{20});
+    cache.releaseTab(2);
     QCOMPARE(cache.residentBytes(), 0ULL);
 }
 

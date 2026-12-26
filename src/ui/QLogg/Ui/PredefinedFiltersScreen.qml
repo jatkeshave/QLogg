@@ -5,6 +5,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Effects
 import QtQuick.Layouts
 import QLogg.App
 
@@ -107,111 +108,6 @@ Rectangle {
         }
     }
 
-    component ActionButton: Button {
-        id: btnRoot
-
-        property bool primary: false
-
-        implicitHeight: 30
-        implicitWidth: Math.max(56, btnLabel.implicitWidth + DesignTokens.space24)
-        leftPadding: DesignTokens.space12
-        rightPadding: DesignTokens.space12
-        hoverEnabled: true
-
-        background: Rectangle {
-            radius: DesignTokens.radiusSm
-            color: {
-                if (!btnRoot.enabled) {
-                    return DesignTokens.surfaceBase;
-                }
-                if (btnRoot.primary) {
-                    return btnRoot.down ? DesignTokens.secondary : DesignTokens.primary;
-                }
-                if (btnRoot.down) {
-                    return DesignTokens.surfaceHighest;
-                }
-                return btnRoot.hovered ? DesignTokens.surfaceHigh : DesignTokens.surface;
-            }
-            border.width: btnRoot.activeFocus ? 2 : 1
-            border.color: {
-                if (btnRoot.activeFocus) {
-                    return DesignTokens.secondary;
-                }
-                if (!btnRoot.enabled) {
-                    return DesignTokens.outline;
-                }
-                return btnRoot.primary ? DesignTokens.primary : DesignTokens.outline;
-            }
-        }
-
-        contentItem: Text {
-            id: btnLabel
-
-            text: btnRoot.text
-            font.family: DesignTokens.fontUi
-            font.pixelSize: DesignTokens.fontSizeLabel
-            font.weight: Font.Medium
-            color: {
-                if (!btnRoot.enabled) {
-                    return DesignTokens.textSecondary;
-                }
-                return btnRoot.primary ? DesignTokens.onPrimary : DesignTokens.textPrimary;
-            }
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            elide: Text.ElideRight
-        }
-    }
-
-    component FieldInput: TextField {
-        id: fieldRoot
-
-        implicitHeight: 32
-        leftPadding: DesignTokens.space12
-        rightPadding: DesignTokens.space12
-        selectByMouse: true
-        font.family: DesignTokens.fontUi
-        font.pixelSize: DesignTokens.fontSizeBody
-        color: DesignTokens.textPrimary
-        placeholderTextColor: DesignTokens.textSecondary
-        selectionColor: DesignTokens.secondary
-        selectedTextColor: DesignTokens.onSecondary
-
-        background: Rectangle {
-            radius: DesignTokens.radiusSm
-            color: DesignTokens.surface
-            border.width: fieldRoot.activeFocus ? 2 : 1
-            border.color: fieldRoot.activeFocus ? DesignTokens.secondary : DesignTokens.outline
-        }
-    }
-
-    component Badge: Rectangle {
-        id: badgeRoot
-
-        property string text: ""
-        property color fg: DesignTokens.textSecondary
-        property color bg: DesignTokens.surfaceHigh
-
-        implicitWidth: badgeLabel.implicitWidth + DesignTokens.space12
-        implicitHeight: 20
-        radius: DesignTokens.radiusPill
-        color: badgeRoot.bg
-        Accessible.role: Accessible.StaticText
-        Accessible.name: badgeRoot.text
-
-        Text {
-            id: badgeLabel
-
-            anchors.centerIn: parent
-            text: badgeRoot.text
-            font.family: DesignTokens.fontUi
-            font.pixelSize: 11
-            font.weight: Font.Medium
-            color: badgeRoot.fg
-            Accessible.ignored: true
-        }
-    }
-
     component MaterialCheckBox: CheckBox {
         id: checkRoot
 
@@ -224,9 +120,9 @@ Rectangle {
             x: checkRoot.leftPadding
             y: checkRoot.topPadding + (checkRoot.availableHeight - height) / 2
             radius: 4
-            color: checkRoot.checked ? DesignTokens.secondary : DesignTokens.surface
+            color: checkRoot.checked ? DesignTokens.primary : DesignTokens.surfaceLowest
             border.width: checkRoot.activeFocus ? 2 : 1
-            border.color: checkRoot.activeFocus ? DesignTokens.primary : (checkRoot.checked ? DesignTokens.secondary : DesignTokens.outline)
+            border.color: checkRoot.activeFocus ? DesignTokens.secondary : (checkRoot.checked ? DesignTokens.primary : DesignTokens.outline)
 
             Text {
                 anchors.centerIn: parent
@@ -235,7 +131,7 @@ Rectangle {
                 font.family: DesignTokens.fontUi
                 font.pixelSize: 11
                 font.weight: Font.Bold
-                color: DesignTokens.onSecondary
+                color: DesignTokens.onPrimary
                 Accessible.ignored: true
             }
         }
@@ -254,7 +150,7 @@ Rectangle {
         id: sectionHeaderRoot
 
         font.family: DesignTokens.fontDisplay
-        font.pixelSize: DesignTokens.fontSizeHeadline
+        font.pixelSize: DesignTokens.fontSizeHeadlineMd
         font.weight: DesignTokens.fontWeightHeadline
         color: DesignTokens.textPrimary
         Accessible.role: Accessible.StaticText
@@ -263,7 +159,7 @@ Rectangle {
 
     component EmptyRow: Text {
         Layout.fillWidth: true
-        Layout.margins: DesignTokens.space16
+        Layout.margins: DesignTokens.space20
         font.family: DesignTokens.fontUi
         font.pixelSize: DesignTokens.fontSizeBody
         color: DesignTokens.textSecondary
@@ -273,6 +169,27 @@ Rectangle {
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
+
+        // Full-width Stitch page header
+        QLoggPageHeader {
+            Layout.fillWidth: true
+            title: qsTr("Predefined Filters & Archives")
+            subtitle: qsTr("Launch saved regex expressions or reopen pinned favorite logs and compressed archives.")
+
+            QLoggButton {
+                text: root.newFilterFormVisible ? qsTr("Close form") : qsTr("New filter")
+                variant: root.newFilterFormVisible ? "outlined" : "primary"
+                iconSource: root.newFilterFormVisible ? "qrc:/qt/qml/QLogg/Ui/assets/icons/close.svg" : "qrc:/qt/qml/QLogg/Ui/assets/icons/add.svg"
+                Accessible.name: root.newFilterFormVisible ? qsTr("Close the new filter form") : qsTr("Create a new predefined filter")
+                onClicked: {
+                    root.newFilterFormVisible = !root.newFilterFormVisible;
+                    if (root.newFilterFormVisible) {
+                        root.resetNewFilterForm();
+                        newFilterName.forceActiveFocus();
+                    }
+                }
+            }
+        }
 
         StatusBanner {
             Layout.fillWidth: true
@@ -310,208 +227,141 @@ Rectangle {
                 x: DesignTokens.space24
                 y: DesignTokens.space24
                 width: contentFlick.width - 2 * DesignTokens.space24
-                spacing: DesignTokens.space20
+                spacing: DesignTokens.space24
 
-                // Header: title, search box, New Filter
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: DesignTokens.space12
-
-                    Text {
-                        id: screenHeading
-
-                        Layout.fillWidth: true
-                        text: qsTr("Predefined Filters & Archives")
-                        font.family: DesignTokens.fontDisplay
-                        font.pixelSize: DesignTokens.fontSizeDisplay
-                        font.weight: DesignTokens.fontWeightDisplay
-                        color: DesignTokens.textPrimary
-                        elide: Text.ElideRight
-                        Accessible.role: Accessible.StaticText
-                        Accessible.name: screenHeading.text
-                    }
-
-                    TextField {
-                        id: searchField
-
-                        Layout.preferredWidth: 280
-                        implicitHeight: 34
-                        leftPadding: DesignTokens.space16
-                        rightPadding: DesignTokens.space16
-                        placeholderText: qsTr("Search filter cards…")
-                        selectByMouse: true
-                        font.family: DesignTokens.fontUi
-                        font.pixelSize: DesignTokens.fontSizeBody
-                        color: DesignTokens.textPrimary
-                        placeholderTextColor: DesignTokens.textSecondary
-                        Accessible.role: Accessible.EditableText
-                        Accessible.name: qsTr("Search predefined filters")
-                        Component.onCompleted: searchField.text = PredefinedFiltersController.searchQuery
-                        onTextEdited: PredefinedFiltersController.searchQuery = searchField.text
-
-                        background: Rectangle {
-                            radius: DesignTokens.radiusPill
-                            color: DesignTokens.surfaceLow
-                            border.width: searchField.activeFocus ? 2 : 1
-                            border.color: searchField.activeFocus ? DesignTokens.secondary : DesignTokens.outline
-                        }
-                    }
-
-                    ActionButton {
-                        text: root.newFilterFormVisible ? qsTr("Close Form") : qsTr("+ New Filter")
-                        primary: !root.newFilterFormVisible
-                        Accessible.name: root.newFilterFormVisible ? qsTr("Close the new filter form") : qsTr("Create a new predefined filter")
-                        onClicked: {
-                            root.newFilterFormVisible = !root.newFilterFormVisible;
-                            if (root.newFilterFormVisible) {
-                                root.resetNewFilterForm();
-                                newFilterName.forceActiveFocus();
-                            }
-                        }
-                    }
-                }
-
-                // New Filter creation form
-                Rectangle {
+                // Collapsible New Filter form inside QLoggCard
+                QLoggCard {
                     Layout.fillWidth: true
                     visible: root.newFilterFormVisible
-                    implicitHeight: formColumn.implicitHeight + DesignTokens.space32
-                    radius: DesignTokens.radiusMd
-                    color: DesignTokens.surfaceLow
-                    border.width: 1
-                    border.color: DesignTokens.secondary
-
+                    title: qsTr("New predefined filter")
+                    highlighted: true
                     Accessible.role: Accessible.Form
                     Accessible.name: qsTr("New predefined filter")
 
-                    ColumnLayout {
-                        id: formColumn
-
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        anchors.margins: DesignTokens.space16
+                    RowLayout {
+                        Layout.fillWidth: true
                         spacing: DesignTokens.space12
 
-                        Text {
-                            Layout.fillWidth: true
-                            text: qsTr("New Filter")
-                            font.family: DesignTokens.fontDisplay
-                            font.pixelSize: DesignTokens.fontSizeTitle
-                            font.weight: DesignTokens.fontWeightTitle
-                            color: DesignTokens.textPrimary
+                        QLoggTextField {
+                            id: newFilterName
+
+                            Layout.preferredWidth: 240
+                            placeholderText: qsTr("Filter name")
+                            maximumLength: 80
+                            Accessible.name: qsTr("New filter name")
+                            onAccepted: newFilterPattern.forceActiveFocus()
                         }
 
-                        RowLayout {
+                        QLoggTextField {
+                            id: newFilterPattern
+
                             Layout.fillWidth: true
-                            spacing: DesignTokens.space12
+                            monospace: true
+                            placeholderText: newFilterRegex.checked ? qsTr("Regular expression (libpcre2-8)") : qsTr("Literal substring")
+                            Accessible.name: qsTr("New filter pattern")
+                            onAccepted: root.submitNewFilter()
+                        }
+                    }
 
-                            FieldInput {
-                                id: newFilterName
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: DesignTokens.space16
 
-                                Layout.preferredWidth: 240
-                                placeholderText: qsTr("Filter name")
-                                maximumLength: 80
-                                Accessible.name: qsTr("New filter name")
-                                onAccepted: newFilterPattern.forceActiveFocus()
-                            }
+                        MaterialCheckBox {
+                            id: newFilterRegex
 
-                            FieldInput {
-                                id: newFilterPattern
-
-                                Layout.fillWidth: true
-                                placeholderText: newFilterRegex.checked ? qsTr("Regular expression (libpcre2-8)") : qsTr("Literal substring")
-                                font.family: DesignTokens.fontMono
-                                font.pixelSize: DesignTokens.fontSizeLabel
-                                Accessible.name: qsTr("New filter pattern")
-                                onAccepted: root.submitNewFilter()
-                            }
+                            text: qsTr("Regular expression")
+                            Accessible.name: qsTr("Treat new filter pattern as a regular expression")
                         }
 
-                        RowLayout {
+                        MaterialCheckBox {
+                            id: newFilterCase
+
+                            text: qsTr("Case sensitive")
+                            Accessible.name: qsTr("Match new filter pattern case sensitively")
+                        }
+
+                        Item {
                             Layout.fillWidth: true
-                            spacing: DesignTokens.space16
+                        }
 
-                            MaterialCheckBox {
-                                id: newFilterRegex
+                        QLoggButton {
+                            text: qsTr("Cancel")
+                            variant: "outlined"
+                            compact: true
+                            Accessible.name: qsTr("Cancel creating a filter")
+                            onClicked: root.newFilterFormVisible = false
+                        }
 
-                                text: qsTr("Regular expression")
-                                Accessible.name: qsTr("Treat new filter pattern as a regular expression")
-                            }
-
-                            MaterialCheckBox {
-                                id: newFilterCase
-
-                                text: qsTr("Case sensitive")
-                                Accessible.name: qsTr("Match new filter pattern case sensitively")
-                            }
-
-                            Item {
-                                Layout.fillWidth: true
-                            }
-
-                            ActionButton {
-                                text: qsTr("Cancel")
-                                Accessible.name: qsTr("Cancel creating a filter")
-                                onClicked: root.newFilterFormVisible = false
-                            }
-
-                            ActionButton {
-                                id: createButton
-
-                                text: qsTr("Create Filter")
-                                primary: true
-                                enabled: newFilterName.text.trim().length > 0 && newFilterPattern.text.length > 0
-                                Accessible.name: qsTr("Create the predefined filter")
-                                onClicked: root.submitNewFilter()
-                            }
+                        QLoggButton {
+                            text: qsTr("Create filter")
+                            variant: "primary"
+                            compact: true
+                            enabled: newFilterName.text.trim().length > 0 && newFilterPattern.text.length > 0
+                            Accessible.name: qsTr("Create the predefined filter")
+                            onClicked: root.submitNewFilter()
                         }
                     }
                 }
 
-                // Responsive 3-column predefined regex filter cards
-                GridLayout {
+                // Section 1: Predefined Regex Filters (inline search bar per Stitch)
+                ColumnLayout {
                     Layout.fillWidth: true
-                    columns: root.cardColumns
-                    columnSpacing: DesignTokens.space12
-                    rowSpacing: DesignTokens.space12
+                    spacing: DesignTokens.space16
 
-                    Accessible.role: Accessible.List
-                    Accessible.name: qsTr("Predefined regex filter cards")
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: DesignTokens.space16
 
-                    Repeater {
-                        model: root.filters
-
-                        delegate: Rectangle {
-                            id: card
-
-                            required property var modelData
-                            readonly property string filterId: card.modelData ? String(card.modelData.id) : ""
-                            readonly property string filterName: card.modelData ? String(card.modelData.name) : ""
-                            readonly property string filterPattern: card.modelData ? String(card.modelData.pattern) : ""
-                            readonly property bool filterIsRegex: card.modelData ? Boolean(card.modelData.isRegex) : false
-                            readonly property bool filterCaseSensitive: card.modelData ? Boolean(card.modelData.caseSensitive) : false
-
+                        SectionHeader {
                             Layout.fillWidth: true
-                            Layout.preferredWidth: 100
-                            Layout.alignment: Qt.AlignTop
-                            implicitHeight: cardColumn.implicitHeight + 28
-                            radius: DesignTokens.radiusMd
-                            color: DesignTokens.surfaceLow
-                            border.width: 1
-                            border.color: DesignTokens.outline
+                            text: qsTr("Predefined Regex Filters")
+                        }
 
-                            Accessible.role: Accessible.ListItem
-                            Accessible.name: qsTr("%1: %2").arg(card.filterName).arg(card.filterPattern)
+                        QLoggTextField {
+                            id: searchField
 
-                            ColumnLayout {
-                                id: cardColumn
+                            Layout.preferredWidth: 288
+                            leadingIcon: "qrc:/qt/qml/QLogg/Ui/assets/icons/search.svg"
+                            placeholderText: qsTr("Filter saved expressions…")
+                            Accessible.role: Accessible.EditableText
+                            Accessible.name: qsTr("Search predefined filters")
+                            Component.onCompleted: searchField.text = PredefinedFiltersController.searchQuery
+                            onTextEdited: PredefinedFiltersController.searchQuery = searchField.text
+                        }
+                    }
 
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.top: parent.top
-                                anchors.margins: 14
-                                spacing: DesignTokens.space8
+                    // Responsive 3-column predefined regex filter cards
+                    GridLayout {
+                        Layout.fillWidth: true
+                        columns: root.cardColumns
+                        columnSpacing: DesignTokens.space16
+                        rowSpacing: DesignTokens.space16
+
+                        Accessible.role: Accessible.List
+                        Accessible.name: qsTr("Predefined regex filter cards")
+
+                        Repeater {
+                            model: root.filters
+
+                            delegate: QLoggCard {
+                                id: card
+
+                                required property var modelData
+                                readonly property string filterId: card.modelData ? String(card.modelData.id) : ""
+                                readonly property string filterName: card.modelData ? String(card.modelData.name) : ""
+                                readonly property string filterPattern: card.modelData ? String(card.modelData.pattern) : ""
+                                readonly property bool filterIsRegex: card.modelData ? Boolean(card.modelData.isRegex) : false
+                                readonly property bool filterCaseSensitive: card.modelData ? Boolean(card.modelData.caseSensitive) : false
+
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                Layout.preferredWidth: 100
+                                cardPadding: DesignTokens.space16
+                                showHeaderDivider: false
+
+                                Accessible.role: Accessible.ListItem
+                                Accessible.name: qsTr("%1: %2").arg(card.filterName).arg(card.filterPattern)
 
                                 RowLayout {
                                     Layout.fillWidth: true
@@ -521,28 +371,33 @@ Rectangle {
                                         Layout.fillWidth: true
                                         text: card.filterName
                                         font.family: DesignTokens.fontDisplay
-                                        font.pixelSize: DesignTokens.fontSizeTitle
+                                        font.pixelSize: DesignTokens.fontSizeTitleLg
                                         font.weight: DesignTokens.fontWeightTitle
                                         color: DesignTokens.textPrimary
                                         elide: Text.ElideRight
                                         Accessible.ignored: true
                                     }
 
-                                    Badge {
-                                        text: card.filterIsRegex ? qsTr("regex") : qsTr("literal")
+                                    QLoggChip {
+                                        pill: true
+                                        tone: card.filterIsRegex ? "error" : "info"
+                                        text: card.filterIsRegex ? qsTr("Regex") : qsTr("Literal")
                                     }
 
-                                    Badge {
+                                    QLoggChip {
                                         visible: card.filterCaseSensitive
+                                        pill: true
+                                        tone: "neutral"
+                                        monospace: true
                                         text: "Aa"
                                     }
                                 }
 
                                 Rectangle {
                                     Layout.fillWidth: true
-                                    implicitHeight: 30
+                                    implicitHeight: 34
                                     radius: DesignTokens.radiusSm
-                                    color: DesignTokens.surface
+                                    color: DesignTokens.surfaceLow
                                     border.width: 1
                                     border.color: DesignTokens.outline
 
@@ -552,40 +407,27 @@ Rectangle {
                                         anchors.rightMargin: DesignTokens.space8
                                         text: card.filterPattern
                                         font.family: DesignTokens.fontMono
-                                        font.pixelSize: DesignTokens.fontSizeLabel
-                                        color: DesignTokens.secondary
+                                        font.pixelSize: DesignTokens.fontSizeMonoSm
+                                        color: DesignTokens.textPrimary
                                         elide: Text.ElideRight
                                         verticalAlignment: Text.AlignVCenter
                                         Accessible.ignored: true
                                     }
                                 }
 
+                                Item {
+                                    Layout.fillHeight: true
+                                }
+
                                 RowLayout {
                                     Layout.fillWidth: true
                                     Layout.topMargin: DesignTokens.space4
-                                    spacing: 6
+                                    spacing: DesignTokens.space8
 
-                                    ActionButton {
-                                        text: qsTr("Combine OR")
-                                        enabled: root.hasActiveTab
-                                        Accessible.name: qsTr("Combine %1 with the active search using OR").arg(card.filterName)
-                                        onClicked: PredefinedFiltersController.combineOrWithActiveTab(card.filterId)
-                                    }
-
-                                    ActionButton {
-                                        text: qsTr("Apply filter")
-                                        primary: true
-                                        enabled: root.hasActiveTab
-                                        Accessible.name: qsTr("Apply %1 to the active tab").arg(card.filterName)
-                                        onClicked: PredefinedFiltersController.applyToActiveTab(card.filterId)
-                                    }
-
-                                    Item {
-                                        Layout.fillWidth: true
-                                    }
-
-                                    ActionButton {
-                                        text: qsTr("Delete")
+                                    QLoggIconButton {
+                                        iconSource: "qrc:/qt/qml/QLogg/Ui/assets/icons/delete.svg"
+                                        iconSize: 16
+                                        destructiveHover: true
                                         Accessible.name: qsTr("Delete filter %1").arg(card.filterName)
                                         onClicked: {
                                             root.pendingDeleteId = card.filterId;
@@ -593,70 +435,89 @@ Rectangle {
                                             deleteFilterDialog.open();
                                         }
                                     }
+
+                                    Item {
+                                        Layout.fillWidth: true
+                                    }
+
+                                    QLoggButton {
+                                        text: qsTr("Combine OR")
+                                        variant: "tonal"
+                                        compact: true
+                                        enabled: root.hasActiveTab
+                                        Accessible.name: qsTr("Combine %1 with the active search using OR").arg(card.filterName)
+                                        onClicked: PredefinedFiltersController.combineOrWithActiveTab(card.filterId)
+                                    }
+
+                                    QLoggButton {
+                                        text: qsTr("Apply filter")
+                                        variant: "primary"
+                                        compact: true
+                                        enabled: root.hasActiveTab
+                                        Accessible.name: qsTr("Apply %1 to the active tab").arg(card.filterName)
+                                        onClicked: PredefinedFiltersController.applyToActiveTab(card.filterId)
+                                    }
                                 }
                             }
                         }
                     }
+
+                    Text {
+                        Layout.fillWidth: true
+                        visible: root.filters.length === 0
+                        text: PredefinedFiltersController.searchQuery.length > 0 ? qsTr("No filters match “%1”.").arg(PredefinedFiltersController.searchQuery) : qsTr("No predefined filters. Click “New filter” to create one.")
+                        font.family: DesignTokens.fontUi
+                        font.pixelSize: DesignTokens.fontSizeBody
+                        color: DesignTokens.textSecondary
+                        wrapMode: Text.WordWrap
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        visible: !root.hasActiveTab && root.filters.length > 0
+                        text: qsTr("Open a log tab to apply or combine filters.")
+                        font.family: DesignTokens.fontUi
+                        font.pixelSize: DesignTokens.fontSizeLabel
+                        color: DesignTokens.textSecondary
+                    }
                 }
 
-                Text {
+                // Section 2: Pinned Favorites
+                ColumnLayout {
                     Layout.fillWidth: true
-                    visible: root.filters.length === 0
-                    text: PredefinedFiltersController.searchQuery.length > 0 ? qsTr("No filters match “%1”.").arg(PredefinedFiltersController.searchQuery) : qsTr("No predefined filters. Click “+ New Filter” to create one.")
-                    font.family: DesignTokens.fontUi
-                    font.pixelSize: DesignTokens.fontSizeBody
-                    color: DesignTokens.textSecondary
-                    wrapMode: Text.WordWrap
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    visible: !root.hasActiveTab && root.filters.length > 0
-                    text: qsTr("Open a log tab to apply or combine filters.")
-                    font.family: DesignTokens.fontUi
-                    font.pixelSize: DesignTokens.fontSizeLabel
-                    color: DesignTokens.textSecondary
-                }
-
-                // Pinned favorites
-                RowLayout {
-                    Layout.fillWidth: true
-                    Layout.topMargin: DesignTokens.space8
                     spacing: DesignTokens.space12
 
-                    SectionHeader {
+                    RowLayout {
                         Layout.fillWidth: true
-                        text: qsTr("Pinned Favorites")
+                        spacing: DesignTokens.space12
+
+                        SectionHeader {
+                            Layout.fillWidth: true
+                            text: qsTr("Pinned Favorites")
+                        }
+
+                        QLoggButton {
+                            id: pinActiveButton
+
+                            readonly property string activePath: root.hasActiveTab ? ApplicationController.activeTab.filePath : ""
+                            readonly property bool activePinned: root.isPathFavorited(pinActiveButton.activePath, root.favorites)
+
+                            text: pinActiveButton.activePinned ? qsTr("Unpin active tab") : qsTr("Pin active tab")
+                            variant: "outlined"
+                            iconSource: "qrc:/qt/qml/QLogg/Ui/assets/icons/star-filled.svg"
+                            hasIconTint: pinActiveButton.activePinned
+                            iconTint: DesignTokens.primary
+                            compact: true
+                            enabled: pinActiveButton.activePath.length > 0
+                            Accessible.name: pinActiveButton.activePinned ? qsTr("Unpin the active log tab from favorites") : qsTr("Pin the active log tab to favorites")
+                            onClicked: PredefinedFiltersController.toggleFavorite(pinActiveButton.activePath, false)
+                        }
                     }
 
-                    ActionButton {
-                        id: pinActiveButton
-
-                        readonly property string activePath: root.hasActiveTab ? ApplicationController.activeTab.filePath : ""
-                        readonly property bool activePinned: root.isPathFavorited(pinActiveButton.activePath, root.favorites)
-
-                        text: pinActiveButton.activePinned ? qsTr("Unpin Active Tab") : qsTr("Pin Active Tab")
-                        enabled: pinActiveButton.activePath.length > 0
-                        Accessible.name: pinActiveButton.activePinned ? qsTr("Unpin the active log tab from favorites") : qsTr("Pin the active log tab to favorites")
-                        onClicked: PredefinedFiltersController.toggleFavorite(pinActiveButton.activePath, false)
-                    }
-                }
-
-                Rectangle {
-                    Layout.fillWidth: true
-                    implicitHeight: favoritesColumn.implicitHeight
-                    radius: DesignTokens.radiusMd
-                    color: DesignTokens.surfaceLow
-                    border.width: 1
-                    border.color: DesignTokens.outline
-
-                    ColumnLayout {
-                        id: favoritesColumn
-
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        spacing: 0
+                    QLoggCard {
+                        Layout.fillWidth: true
+                        cardPadding: 0
+                        clip: true
 
                         EmptyRow {
                             visible: root.favorites.length === 0
@@ -677,7 +538,7 @@ Rectangle {
                                 readonly property bool favExists: favoriteRow.modelData ? Boolean(favoriteRow.modelData.exists) : false
 
                                 Layout.fillWidth: true
-                                implicitHeight: 48
+                                implicitHeight: 60
 
                                 Accessible.role: Accessible.ListItem
                                 Accessible.name: qsTr("Favorite %1, %2").arg(favoriteRow.favName).arg(favoriteRow.favPath)
@@ -693,54 +554,88 @@ Rectangle {
 
                                 RowLayout {
                                     anchors.fill: parent
-                                    anchors.leftMargin: 14
-                                    anchors.rightMargin: 14
+                                    anchors.leftMargin: DesignTokens.space20
+                                    anchors.rightMargin: DesignTokens.space20
                                     spacing: DesignTokens.space12
 
-                                    Text {
-                                        Layout.maximumWidth: 260
-                                        text: favoriteRow.favName.length > 0 ? favoriteRow.favName : favoriteRow.favPath
-                                        font.family: DesignTokens.fontUi
-                                        font.pixelSize: DesignTokens.fontSizeBody
-                                        font.weight: Font.DemiBold
-                                        color: DesignTokens.textPrimary
-                                        elide: Text.ElideMiddle
-                                        Accessible.ignored: true
+                                    Item {
+                                        Layout.preferredWidth: 20
+                                        Layout.preferredHeight: 20
+
+                                        Image {
+                                            id: favIconImg
+
+                                            anchors.fill: parent
+                                            source: favoriteRow.favIsArchive ? "qrc:/qt/qml/QLogg/Ui/assets/icons/archive.svg" : "qrc:/qt/qml/QLogg/Ui/assets/icons/star-filled.svg"
+                                            sourceSize: Qt.size(20, 20)
+                                            visible: false
+                                            Accessible.ignored: true
+                                        }
+
+                                        MultiEffect {
+                                            anchors.fill: favIconImg
+                                            source: favIconImg
+                                            colorization: 1.0
+                                            colorizationColor: favoriteRow.favIsArchive ? DesignTokens.secondary : DesignTokens.primary
+                                            Accessible.ignored: true
+                                        }
                                     }
 
-                                    Text {
+                                    ColumnLayout {
                                         Layout.fillWidth: true
-                                        text: favoriteRow.favPath
-                                        font.family: DesignTokens.fontMono
-                                        font.pixelSize: DesignTokens.fontSizeLabel
-                                        color: DesignTokens.textSecondary
-                                        elide: Text.ElideMiddle
-                                        Accessible.ignored: true
+                                        spacing: 2
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: favoriteRow.favName.length > 0 ? favoriteRow.favName : favoriteRow.favPath
+                                            font.family: DesignTokens.fontUi
+                                            font.pixelSize: DesignTokens.fontSizeTitleMd
+                                            font.weight: Font.DemiBold
+                                            color: DesignTokens.textPrimary
+                                            elide: Text.ElideMiddle
+                                            Accessible.ignored: true
+                                        }
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: favoriteRow.favPath
+                                            font.family: DesignTokens.fontMono
+                                            font.pixelSize: DesignTokens.fontSizeMonoSm
+                                            color: DesignTokens.textSecondary
+                                            elide: Text.ElideMiddle
+                                            Accessible.ignored: true
+                                        }
                                     }
 
-                                    Badge {
+                                    QLoggChip {
                                         visible: favoriteRow.favIsArchive
+                                        pill: true
+                                        tone: "info"
                                         text: qsTr("archive")
                                     }
 
-                                    Badge {
+                                    QLoggChip {
                                         visible: !favoriteRow.favExists
+                                        pill: true
+                                        tone: "warn"
                                         text: qsTr("missing")
-                                        fg: DesignTokens.bannerWarnFg
-                                        bg: DesignTokens.bannerWarnBg
                                     }
 
-                                    ActionButton {
-                                        text: qsTr("Open")
+                                    QLoggButton {
+                                        text: qsTr("Unpin")
+                                        variant: "ghost"
+                                        compact: true
+                                        Accessible.name: qsTr("Remove %1 from favorites").arg(favoriteRow.favName)
+                                        onClicked: PredefinedFiltersController.toggleFavorite(favoriteRow.favPath, favoriteRow.favIsArchive)
+                                    }
+
+                                    QLoggButton {
+                                        text: favoriteRow.favIsArchive ? qsTr("Extract & open") : qsTr("Open in tab")
+                                        variant: "secondary"
+                                        compact: true
                                         enabled: favoriteRow.favExists
                                         Accessible.name: qsTr("Open favorite %1").arg(favoriteRow.favName)
                                         onClicked: PredefinedFiltersController.openOrExtract(favoriteRow.favPath)
-                                    }
-
-                                    ActionButton {
-                                        text: qsTr("Unpin")
-                                        Accessible.name: qsTr("Remove %1 from favorites").arg(favoriteRow.favName)
-                                        onClicked: PredefinedFiltersController.toggleFavorite(favoriteRow.favPath, favoriteRow.favIsArchive)
                                     }
                                 }
                             }
@@ -748,91 +643,87 @@ Rectangle {
                     }
                 }
 
-                // Compressed archives & staged spools
-                RowLayout {
-                    Layout.fillWidth: true
-                    Layout.topMargin: DesignTokens.space8
-                    spacing: DesignTokens.space12
-
-                    SectionHeader {
-                        Layout.fillWidth: true
-                        text: qsTr("Compressed Archives & Staged Spools")
-                        elide: Text.ElideRight
-                    }
-
-                    ActionButton {
-                        text: qsTr("Refresh")
-                        Accessible.name: qsTr("Rescan the archive staging cache")
-                        onClicked: PredefinedFiltersController.refreshStagedArchives()
-                    }
-
-                    ActionButton {
-                        text: qsTr("Clear Unlocked Cache")
-                        Accessible.name: qsTr("Delete unlocked staged archives from the cache")
-                        onClicked: root.clearCache()
-                    }
-                }
-
-                // Cache usage readout and bar
+                // Section 3: Compressed Archives & Staged Spools
                 ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 6
+                    spacing: DesignTokens.space12
 
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: DesignTokens.space8
+                        spacing: DesignTokens.space12
 
-                        Text {
+                        SectionHeader {
                             Layout.fillWidth: true
-                            text: qsTr("$XDG_CACHE_HOME/qlogg/extracted/")
-                            font.family: DesignTokens.fontMono
-                            font.pixelSize: DesignTokens.fontSizeLabel
-                            color: DesignTokens.textSecondary
-                            elide: Text.ElideMiddle
+                            text: qsTr("Compressed Archives & Staged Spools")
+                            elide: Text.ElideRight
                         }
 
-                        Text {
-                            text: qsTr("%1 / %2 used").arg(PredefinedFiltersController.usedText).arg(PredefinedFiltersController.quotaText)
-                            font.family: DesignTokens.fontMono
-                            font.pixelSize: DesignTokens.fontSizeLabel
-                            font.weight: Font.Medium
-                            color: root.cacheRatio >= 0.9 ? DesignTokens.severityWarn : DesignTokens.textPrimary
+                        QLoggButton {
+                            text: qsTr("Refresh")
+                            variant: "outlined"
+                            compact: true
+                            Accessible.name: qsTr("Rescan the archive staging cache")
+                            onClicked: PredefinedFiltersController.refreshStagedArchives()
+                        }
+
+                        QLoggButton {
+                            text: qsTr("Clear unlocked cache")
+                            variant: "tonal"
+                            compact: true
+                            Accessible.name: qsTr("Delete unlocked staged archives from the cache")
+                            onClicked: root.clearCache()
                         }
                     }
 
-                    Rectangle {
+                    // Cache usage readout and bar
+                    ColumnLayout {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 8
-                        radius: 4
-                        color: DesignTokens.surfaceHighest
+                        spacing: 6
 
-                        Accessible.role: Accessible.ProgressBar
-                        Accessible.name: qsTr("Archive cache usage %1 of %2").arg(PredefinedFiltersController.usedText).arg(PredefinedFiltersController.quotaText)
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: DesignTokens.space8
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: qsTr("$XDG_CACHE_HOME/qlogg/extracted/")
+                                font.family: DesignTokens.fontMono
+                                font.pixelSize: DesignTokens.fontSizeMonoSm
+                                color: DesignTokens.textSecondary
+                                elide: Text.ElideMiddle
+                            }
+
+                            Text {
+                                text: qsTr("%1 / %2 used").arg(PredefinedFiltersController.usedText).arg(PredefinedFiltersController.quotaText)
+                                font.family: DesignTokens.fontMono
+                                font.pixelSize: DesignTokens.fontSizeMonoSm
+                                font.weight: Font.Medium
+                                color: root.cacheRatio >= 0.9 ? DesignTokens.severityWarn : DesignTokens.textPrimary
+                            }
+                        }
 
                         Rectangle {
-                            width: Math.max(root.cacheRatio > 0 ? 4 : 0, parent.width * root.cacheRatio)
-                            height: parent.height
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 8
                             radius: 4
-                            color: root.cacheRatio >= 0.9 ? DesignTokens.severityWarn : DesignTokens.secondary
+                            color: DesignTokens.surfaceHighest
+
+                            Accessible.role: Accessible.ProgressBar
+                            Accessible.name: qsTr("Archive cache usage %1 of %2").arg(PredefinedFiltersController.usedText).arg(PredefinedFiltersController.quotaText)
+
+                            Rectangle {
+                                width: Math.max(root.cacheRatio > 0 ? 4 : 0, parent.width * root.cacheRatio)
+                                height: parent.height
+                                radius: 4
+                                color: root.cacheRatio >= 0.9 ? DesignTokens.severityWarn : DesignTokens.secondary
+                            }
                         }
                     }
-                }
 
-                Rectangle {
-                    Layout.fillWidth: true
-                    implicitHeight: archivesColumn.implicitHeight
-                    radius: DesignTokens.radiusMd
-                    color: DesignTokens.surfaceLow
-                    border.width: 1
-                    border.color: DesignTokens.outline
-
-                    ColumnLayout {
-                        id: archivesColumn
-
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        spacing: 0
+                    QLoggCard {
+                        Layout.fillWidth: true
+                        cardPadding: 0
+                        clip: true
 
                         EmptyRow {
                             visible: root.stagedArchives.length === 0
@@ -857,7 +748,7 @@ Rectangle {
                                 readonly property string targetPath: root.archivePath(archiveRow.modelData)
 
                                 Layout.fillWidth: true
-                                implicitHeight: 56
+                                implicitHeight: 62
 
                                 Accessible.role: Accessible.ListItem
                                 Accessible.name: archiveRow.locked ? qsTr("%1, %2 uncompressed, locked by an open tab").arg(archiveRow.originalName).arg(archiveRow.sizeText) : qsTr("%1, %2 uncompressed, unlocked").arg(archiveRow.originalName).arg(archiveRow.sizeText)
@@ -873,9 +764,32 @@ Rectangle {
 
                                 RowLayout {
                                     anchors.fill: parent
-                                    anchors.leftMargin: 14
-                                    anchors.rightMargin: 14
+                                    anchors.leftMargin: DesignTokens.space20
+                                    anchors.rightMargin: DesignTokens.space20
                                     spacing: DesignTokens.space12
+
+                                    Item {
+                                        Layout.preferredWidth: 20
+                                        Layout.preferredHeight: 20
+
+                                        Image {
+                                            id: archIconImg
+
+                                            anchors.fill: parent
+                                            source: "qrc:/qt/qml/QLogg/Ui/assets/icons/archive.svg"
+                                            sourceSize: Qt.size(20, 20)
+                                            visible: false
+                                            Accessible.ignored: true
+                                        }
+
+                                        MultiEffect {
+                                            anchors.fill: archIconImg
+                                            source: archIconImg
+                                            colorization: 1.0
+                                            colorizationColor: DesignTokens.secondary
+                                            Accessible.ignored: true
+                                        }
+                                    }
 
                                     ColumnLayout {
                                         Layout.fillWidth: true
@@ -889,31 +803,31 @@ Rectangle {
                                                 Layout.fillWidth: true
                                                 text: archiveRow.originalName.length > 0 ? archiveRow.originalName : qsTr("(unnamed staging entry)")
                                                 font.family: DesignTokens.fontUi
-                                                font.pixelSize: DesignTokens.fontSizeBody
+                                                font.pixelSize: DesignTokens.fontSizeTitleMd
                                                 font.weight: Font.DemiBold
                                                 color: DesignTokens.textPrimary
                                                 elide: Text.ElideMiddle
                                                 Accessible.ignored: true
                                             }
 
-                                            Badge {
+                                            QLoggChip {
+                                                pill: true
+                                                tone: archiveRow.locked ? "success" : "neutral"
                                                 text: archiveRow.locked ? qsTr("Locked (open tab)") : qsTr("Unlocked")
-                                                fg: archiveRow.locked ? DesignTokens.liveBadgeFg : DesignTokens.textSecondary
-                                                bg: archiveRow.locked ? DesignTokens.liveBadgeBg : DesignTokens.surfaceHigh
                                             }
 
-                                            Badge {
+                                            QLoggChip {
                                                 visible: archiveRow.truncated
+                                                pill: true
+                                                tone: "warn"
                                                 text: qsTr("Truncated")
-                                                fg: DesignTokens.bannerWarnFg
-                                                bg: DesignTokens.bannerWarnBg
                                             }
 
-                                            Badge {
+                                            QLoggChip {
                                                 visible: !archiveRow.complete
+                                                pill: true
+                                                tone: "info"
                                                 text: qsTr("Incomplete")
-                                                fg: DesignTokens.bannerInfoFg
-                                                bg: DesignTokens.bannerInfoBg
                                             }
                                         }
 
@@ -921,15 +835,20 @@ Rectangle {
                                             Layout.fillWidth: true
                                             text: archiveRow.sourcePath.length > 0 ? qsTr("meta.json · %1 uncompressed · %2").arg(archiveRow.sizeText).arg(archiveRow.sourcePath) : qsTr("meta.json · %1 uncompressed").arg(archiveRow.sizeText)
                                             font.family: DesignTokens.fontMono
-                                            font.pixelSize: DesignTokens.fontSizeLabel
+                                            font.pixelSize: DesignTokens.fontSizeMonoSm
                                             color: DesignTokens.textSecondary
                                             elide: Text.ElideMiddle
                                             Accessible.ignored: true
                                         }
                                     }
 
-                                    ActionButton {
-                                        text: archiveRow.favorite ? qsTr("★ Pinned") : qsTr("☆ Pin")
+                                    QLoggButton {
+                                        text: archiveRow.favorite ? qsTr("Pinned") : qsTr("Pin")
+                                        variant: "ghost"
+                                        iconSource: "qrc:/qt/qml/QLogg/Ui/assets/icons/star-filled.svg"
+                                        hasIconTint: archiveRow.favorite
+                                        iconTint: DesignTokens.primary
+                                        compact: true
                                         enabled: archiveRow.targetPath.length > 0
                                         Accessible.role: Accessible.CheckBox
                                         Accessible.checkable: true
@@ -938,8 +857,10 @@ Rectangle {
                                         onClicked: PredefinedFiltersController.toggleFavorite(archiveRow.targetPath, true)
                                     }
 
-                                    ActionButton {
-                                        text: archiveRow.locked ? qsTr("Focus Tab") : qsTr("Open")
+                                    QLoggButton {
+                                        text: archiveRow.locked ? qsTr("Focus tab") : qsTr("Extract & open")
+                                        variant: "secondary"
+                                        compact: true
                                         enabled: archiveRow.targetPath.length > 0
                                         Accessible.name: archiveRow.locked ? qsTr("Focus the open tab for %1").arg(archiveRow.originalName) : qsTr("Open %1").arg(archiveRow.originalName)
                                         onClicked: PredefinedFiltersController.openOrExtract(archiveRow.targetPath)
@@ -948,15 +869,15 @@ Rectangle {
                             }
                         }
                     }
-                }
 
-                Text {
-                    Layout.fillWidth: true
-                    text: qsTr("Archive reserve: ≥ 512 MiB free · 4 GiB/entry cap · 200:1 info banner · locked staging directories are never evicted")
-                    font.family: DesignTokens.fontUi
-                    font.pixelSize: 11
-                    color: DesignTokens.textSecondary
-                    wrapMode: Text.WordWrap
+                    Text {
+                        Layout.fillWidth: true
+                        text: qsTr("Archive reserve: ≥ 512 MiB free · 4 GiB/entry cap · 200:1 info banner · locked staging directories are never evicted")
+                        font.family: DesignTokens.fontUi
+                        font.pixelSize: 11
+                        color: DesignTokens.textSecondary
+                        wrapMode: Text.WordWrap
+                    }
                 }
             }
         }
@@ -968,8 +889,36 @@ Rectangle {
         title: qsTr("Delete Filter")
         modal: true
         anchors.centerIn: Overlay.overlay
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        width: 380
+        padding: DesignTokens.space20
+        width: 400
+
+        background: Rectangle {
+            radius: DesignTokens.radiusLg
+            color: DesignTokens.surfaceLowest
+            border.width: 1
+            border.color: DesignTokens.outline
+        }
+
+        header: Item {
+            implicitHeight: delTitle.implicitHeight + DesignTokens.space24
+
+            Text {
+                id: delTitle
+
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.leftMargin: DesignTokens.space20
+                anchors.rightMargin: DesignTokens.space20
+                anchors.bottomMargin: DesignTokens.space8
+                text: deleteFilterDialog.title
+                font.family: DesignTokens.fontDisplay
+                font.pixelSize: DesignTokens.fontSizeTitleLg
+                font.weight: DesignTokens.fontWeightTitle
+                color: DesignTokens.textPrimary
+            }
+        }
+
         onAccepted: {
             if (root.pendingDeleteId.length > 0) {
                 PredefinedFiltersController.deleteFilter(root.pendingDeleteId);
@@ -982,10 +931,39 @@ Rectangle {
             root.pendingDeleteName = "";
         }
 
-        Label {
+        ColumnLayout {
             width: parent.width
-            wrapMode: Text.WordWrap
-            text: qsTr("Delete the predefined filter “%1”?").arg(root.pendingDeleteName)
+            spacing: DesignTokens.space16
+
+            Text {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                font.family: DesignTokens.fontUi
+                font.pixelSize: DesignTokens.fontSizeBody
+                color: DesignTokens.textPrimary
+                text: qsTr("Delete the predefined filter “%1”?").arg(root.pendingDeleteName)
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: DesignTokens.space8
+
+                Item {
+                    Layout.fillWidth: true
+                }
+
+                QLoggButton {
+                    text: qsTr("Cancel")
+                    variant: "outlined"
+                    onClicked: deleteFilterDialog.reject()
+                }
+
+                QLoggButton {
+                    text: qsTr("Delete")
+                    variant: "danger"
+                    onClicked: deleteFilterDialog.accept()
+                }
+            }
         }
     }
 }

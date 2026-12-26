@@ -50,7 +50,8 @@ class ApplicationController : public QObject {
         QString activeHighlighterName READ activeHighlighterName NOTIFY highlighterSnapshotChanged)
 
 public:
-    explicit ApplicationController(QObject* parent = nullptr);
+    // No default argument: Qt 6.8 QML_SINGLETON ignores create() if default-constructible.
+    explicit ApplicationController(QObject* parent);
     ApplicationController(QString configDir, QString stateDir, QObject* parent = nullptr);
     ~ApplicationController() override;
 

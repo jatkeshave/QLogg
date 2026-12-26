@@ -6,7 +6,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Dialogs
-import QtQuick.Effects
 import QtQuick.Layouts
 import QLogg.App
 
@@ -19,6 +18,33 @@ Rectangle {
     readonly property bool canAddStage: root.stages.length < ScratchpadPipelineController.maxStages
     readonly property int errorStageIndex: ScratchpadPipelineController.errorStageIndex
     readonly property bool hasOutput: ScratchpadPipelineController.outputBytes > 0
+
+    readonly property int jsonHighlightCapBytes: 262144
+    readonly property string rawOutput: ScratchpadPipelineController.outputPreview
+
+    readonly property bool isValidJsonOutput: {
+        if (ScratchpadPipelineController.isHexPreview || ScratchpadPipelineController.isPreviewTruncated) {
+            return false;
+        }
+        const t = root.rawOutput.trim();
+        if (t.length === 0 || t.length > root.jsonHighlightCapBytes) {
+            return false;
+        }
+        const first = t.charAt(0);
+        if (first !== "{" && first !== "[") {
+            return false;
+        }
+        try {
+            JSON.parse(t);
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    readonly property int outputLineCount: root.rawOutput.length === 0 ? 0 : root.rawOutput.split("\n").length
+    readonly property bool useJsonHighlight: root.isValidJsonOutput
+    readonly property string highlightedOutputHtml: root.useJsonHighlight ? root.highlightJsonHtml(root.rawOutput) : ""
 
     readonly property string errorBannerText: {
         const msg = ScratchpadPipelineController.errorMessage;
@@ -47,6 +73,44 @@ Rectangle {
         }
     }
 
+    function escapeHtml(value) {
+        return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+
+    function highlightJsonHtml(text) {
+        const keyColor = DesignTokens.secondary.toString();
+        const strColor = DesignTokens.isDark ? "#86EFAC" : "#15803D";
+        const numColor = DesignTokens.severityWarn.toString();
+        const boolColor = DesignTokens.primary.toString();
+        const tokenRe = /("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+        let html = "<pre style=\"margin:0;white-space:pre-wrap;font-family:'JetBrains Mono',monospace;\">";
+        let lastIndex = 0;
+        let match;
+        while ((match = tokenRe.exec(text)) !== null) {
+            if (match.index > lastIndex) {
+                html += root.escapeHtml(text.substring(lastIndex, match.index));
+            }
+            const full = match[0];
+            if (match[1] !== undefined) {
+                if (match[2] !== undefined) {
+                    html += "<span style=\"color:" + keyColor + ";\">" + root.escapeHtml(match[1]) + "</span>" + root.escapeHtml(match[2]);
+                } else {
+                    html += "<span style=\"color:" + strColor + ";\">" + root.escapeHtml(full) + "</span>";
+                }
+            } else if (match[3] !== undefined) {
+                html += "<span style=\"color:" + boolColor + ";font-weight:600;\">" + root.escapeHtml(full) + "</span>";
+            } else {
+                html += "<span style=\"color:" + numColor + ";\">" + root.escapeHtml(full) + "</span>";
+            }
+            lastIndex = tokenRe.lastIndex;
+        }
+        if (lastIndex < text.length) {
+            html += root.escapeHtml(text.substring(lastIndex));
+        }
+        html += "</pre>";
+        return html;
+    }
+
     function decoderLabel(decoderId) {
         for (let i = 0; i < root.decoders.length; ++i) {
             const entry = root.decoders[i];
@@ -68,105 +132,22 @@ Rectangle {
         return qsTr("%1 MiB").arg((value / (1024 * 1024)).toFixed(2));
     }
 
-    component ActionButton: Button {
-        id: btnRoot
-
-        property bool primary: false
-
-        implicitHeight: 30
-        implicitWidth: Math.max(56, btnLabel.implicitWidth + DesignTokens.space24)
-        leftPadding: DesignTokens.space12
-        rightPadding: DesignTokens.space12
-        hoverEnabled: true
-
-        background: Rectangle {
-            radius: DesignTokens.radiusSm
-            color: {
-                if (!btnRoot.enabled) {
-                    return DesignTokens.surfaceBase;
-                }
-                if (btnRoot.primary) {
-                    return btnRoot.down ? DesignTokens.secondary : DesignTokens.primary;
-                }
-                if (btnRoot.down) {
-                    return DesignTokens.surfaceHighest;
-                }
-                return btnRoot.hovered ? DesignTokens.surfaceHigh : DesignTokens.surface;
-            }
-            border.width: btnRoot.activeFocus ? 2 : 1
-            border.color: {
-                if (btnRoot.activeFocus) {
-                    return DesignTokens.secondary;
-                }
-                if (!btnRoot.enabled) {
-                    return DesignTokens.outline;
-                }
-                return btnRoot.primary ? DesignTokens.primary : DesignTokens.outline;
+    function utf8ByteLength(text) {
+        let bytes = 0;
+        for (let i = 0; i < text.length; ++i) {
+            const code = text.charCodeAt(i);
+            if (code < 0x80) {
+                bytes += 1;
+            } else if (code < 0x800) {
+                bytes += 2;
+            } else if (code >= 0xD800 && code <= 0xDBFF) {
+                bytes += 4;
+                ++i;
+            } else {
+                bytes += 3;
             }
         }
-
-        contentItem: Text {
-            id: btnLabel
-
-            text: btnRoot.text
-            font.family: DesignTokens.fontUi
-            font.pixelSize: DesignTokens.fontSizeLabel
-            font.weight: Font.Medium
-            color: {
-                if (!btnRoot.enabled) {
-                    return DesignTokens.textSecondary;
-                }
-                return btnRoot.primary ? DesignTokens.onPrimary : DesignTokens.textPrimary;
-            }
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            elide: Text.ElideRight
-        }
-    }
-
-    component IconButton: ToolButton {
-        id: iconBtn
-
-        property url iconSource: ""
-        property color iconColor: DesignTokens.textSecondary
-        property real iconRotation: 0
-
-        implicitWidth: 22
-        implicitHeight: 22
-        hoverEnabled: true
-
-        background: Rectangle {
-            radius: DesignTokens.radiusPill
-            color: iconBtn.down ? DesignTokens.surfaceHighest : (iconBtn.hovered && iconBtn.enabled ? DesignTokens.surfaceHigh : "transparent")
-            border.width: iconBtn.activeFocus ? 2 : 0
-            border.color: DesignTokens.primary
-        }
-
-        contentItem: Item {
-            implicitWidth: 14
-            implicitHeight: 14
-
-            Image {
-                id: iconImage
-
-                anchors.centerIn: parent
-                width: 14
-                height: 14
-                source: iconBtn.iconSource
-                sourceSize: Qt.size(14, 14)
-                visible: false
-                Accessible.ignored: true
-            }
-
-            MultiEffect {
-                anchors.fill: iconImage
-                rotation: iconBtn.iconRotation
-                source: iconImage
-                colorization: 1.0
-                colorizationColor: iconBtn.enabled ? iconBtn.iconColor : DesignTokens.outline
-                Accessible.ignored: true
-            }
-        }
+        return bytes;
     }
 
     component PaneHeader: Rectangle {
@@ -176,8 +157,8 @@ Rectangle {
         default property alias trailing: trailingRow.data
 
         Layout.fillWidth: true
-        Layout.preferredHeight: 34
-        color: DesignTokens.surfaceBase
+        Layout.preferredHeight: 38
+        color: DesignTokens.surfaceLow
 
         Rectangle {
             anchors.left: parent.left
@@ -189,8 +170,8 @@ Rectangle {
 
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: DesignTokens.space12
-            anchors.rightMargin: DesignTokens.space12
+            anchors.leftMargin: DesignTokens.space16
+            anchors.rightMargin: DesignTokens.space16
             spacing: DesignTokens.space8
 
             Text {
@@ -198,7 +179,7 @@ Rectangle {
                 text: paneHeaderRoot.title
                 font.family: DesignTokens.fontUi
                 font.pixelSize: DesignTokens.fontSizeLabel
-                font.weight: Font.DemiBold
+                font.weight: Font.Medium
                 color: DesignTokens.textPrimary
                 elide: Text.ElideRight
             }
@@ -219,17 +200,17 @@ Rectangle {
         wrapMode: TextEdit.WrapAnywhere
         textFormat: TextEdit.PlainText
         font.family: DesignTokens.fontMono
-        font.pixelSize: DesignTokens.fontSizeMono
+        font.pixelSize: DesignTokens.fontSizeMonoSm
         color: DesignTokens.textPrimary
         placeholderTextColor: DesignTokens.textSecondary
         selectionColor: DesignTokens.secondary
         selectedTextColor: DesignTokens.onSecondary
-        padding: DesignTokens.space12
+        padding: DesignTokens.space16
 
         background: Rectangle {
-            color: DesignTokens.surface
+            color: DesignTokens.surfaceLowest
             border.width: codeRoot.activeFocus ? 1 : 0
-            border.color: DesignTokens.secondary
+            border.color: DesignTokens.primary
         }
     }
 
@@ -237,144 +218,72 @@ Rectangle {
         anchors.fill: parent
         spacing: 0
 
-        // Header: title, auto-detect badge, Paste / Clear / Copy, Cancel / Run
-        Rectangle {
+        // Full-width Stitch page header
+        QLoggPageHeader {
             Layout.fillWidth: true
-            Layout.preferredHeight: 56
-            color: DesignTokens.surfaceLow
+            title: qsTr("Scratchpad & Payload Decoder")
+            subtitle: qsTr("Chain binary-safe decoders (JSON, XML, Base64, JWT, URL, Hex, HTML, Unix time, gzip) on raw log snippets.")
 
-            Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                height: 1
-                color: DesignTokens.outline
+            QLoggChip {
+                visible: ScratchpadPipelineController.detectedFormatLabel.length > 0
+                interactive: true
+                pill: true
+                tone: "info"
+                active: true
+                enabled: root.canAddStage
+                text: qsTr("Auto-detected: %1 +").arg(ScratchpadPipelineController.detectedFormatLabel)
+                Accessible.name: qsTr("Detected format %1. Add it to the pipeline.").arg(ScratchpadPipelineController.detectedFormatLabel)
+                onClicked: ScratchpadPipelineController.applyDetectedFormat()
             }
 
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: DesignTokens.space16
-                anchors.rightMargin: DesignTokens.space16
-                spacing: DesignTokens.space8
+            BusyIndicator {
+                Layout.preferredWidth: 22
+                Layout.preferredHeight: 22
+                running: root.running
+                visible: root.running
+                Accessible.name: qsTr("Pipeline running")
+            }
 
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 160
-                    spacing: 0
+            QLoggButton {
+                text: qsTr("Paste clipboard")
+                variant: "outlined"
+                iconSource: "qrc:/qt/qml/QLogg/Ui/assets/icons/paste.svg"
+                Accessible.name: qsTr("Paste clipboard into raw input")
+                onClicked: ScratchpadPipelineController.pasteClipboard()
+            }
 
-                    Text {
-                        id: screenTitle
+            QLoggButton {
+                text: qsTr("Clear")
+                variant: "ghost"
+                compact: true
+                enabled: ScratchpadPipelineController.rawInput.length > 0 || root.hasOutput
+                Accessible.name: qsTr("Clear raw input and output")
+                onClicked: ScratchpadPipelineController.clear()
+            }
 
-                        Layout.fillWidth: true
-                        text: qsTr("Scratchpad & Payload Decoder")
-                        font.family: DesignTokens.fontDisplay
-                        font.pixelSize: DesignTokens.fontSizeHeadline
-                        font.weight: DesignTokens.fontWeightHeadline
-                        color: DesignTokens.textPrimary
-                        elide: Text.ElideRight
-                        Accessible.role: Accessible.StaticText
-                        Accessible.name: screenTitle.text
-                    }
+            QLoggButton {
+                text: qsTr("Copy formatted")
+                variant: "outlined"
+                iconSource: "qrc:/qt/qml/QLogg/Ui/assets/icons/copy.svg"
+                enabled: root.hasOutput
+                Accessible.name: qsTr("Copy formatted output preview")
+                onClicked: ScratchpadPipelineController.copyFormatted()
+            }
 
-                    Text {
-                        Layout.fillWidth: true
-                        text: qsTr("Off-thread binary-safe pipeline · ≤ %1 stages · 16 MiB/stage cap · 32 MiB working memory").arg(ScratchpadPipelineController.maxStages)
-                        font.family: DesignTokens.fontUi
-                        font.pixelSize: 11
-                        color: DesignTokens.textSecondary
-                        elide: Text.ElideRight
-                    }
-                }
+            QLoggButton {
+                visible: root.running
+                text: qsTr("Cancel")
+                variant: "danger"
+                Accessible.name: qsTr("Cancel the running pipeline")
+                onClicked: ScratchpadPipelineController.cancel()
+            }
 
-                // Auto-detect badge (click to append the detected decoder)
-                Item {
-                    id: detectBadge
-
-                    visible: ScratchpadPipelineController.detectedFormatLabel.length > 0
-                    implicitWidth: detectText.implicitWidth + DesignTokens.space20
-                    implicitHeight: 26
-                    activeFocusOnTab: true
-                    enabled: root.canAddStage
-
-                    Accessible.role: Accessible.Button
-                    Accessible.name: qsTr("Detected format %1. Add it to the pipeline.").arg(ScratchpadPipelineController.detectedFormatLabel)
-
-                    Keys.onReturnPressed: ScratchpadPipelineController.applyDetectedFormat()
-                    Keys.onEnterPressed: ScratchpadPipelineController.applyDetectedFormat()
-                    Keys.onSpacePressed: ScratchpadPipelineController.applyDetectedFormat()
-
-                    Rectangle {
-                        anchors.fill: parent
-                        radius: DesignTokens.radiusPill
-                        color: detectMouse.containsMouse ? DesignTokens.surfaceHighest : DesignTokens.surfaceHigh
-                        border.width: detectBadge.activeFocus ? 2 : 1
-                        border.color: DesignTokens.secondary
-                    }
-
-                    Text {
-                        id: detectText
-
-                        anchors.centerIn: parent
-                        text: qsTr("Auto-detected: %1 +").arg(ScratchpadPipelineController.detectedFormatLabel)
-                        font.family: DesignTokens.fontUi
-                        font.pixelSize: 11
-                        font.weight: Font.DemiBold
-                        color: DesignTokens.secondary
-                        Accessible.ignored: true
-                    }
-
-                    MouseArea {
-                        id: detectMouse
-
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: ScratchpadPipelineController.applyDetectedFormat()
-                    }
-                }
-
-                BusyIndicator {
-                    Layout.preferredWidth: 24
-                    Layout.preferredHeight: 24
-                    running: root.running
-                    visible: root.running
-                    Accessible.name: qsTr("Pipeline running")
-                }
-
-                ActionButton {
-                    text: qsTr("Paste")
-                    Accessible.name: qsTr("Paste clipboard into raw input")
-                    onClicked: ScratchpadPipelineController.pasteClipboard()
-                }
-
-                ActionButton {
-                    text: qsTr("Clear")
-                    enabled: ScratchpadPipelineController.rawInput.length > 0 || root.hasOutput
-                    Accessible.name: qsTr("Clear raw input and output")
-                    onClicked: ScratchpadPipelineController.clear()
-                }
-
-                ActionButton {
-                    text: qsTr("Copy")
-                    enabled: root.hasOutput
-                    Accessible.name: qsTr("Copy formatted output preview")
-                    onClicked: ScratchpadPipelineController.copyFormatted()
-                }
-
-                ActionButton {
-                    visible: root.running
-                    text: qsTr("Cancel")
-                    Accessible.name: qsTr("Cancel the running pipeline")
-                    onClicked: ScratchpadPipelineController.cancel()
-                }
-
-                ActionButton {
-                    text: qsTr("Run Pipeline")
-                    primary: true
-                    enabled: !root.running && ScratchpadPipelineController.rawInput.length > 0
-                    Accessible.name: qsTr("Run the decoder pipeline")
-                    onClicked: ScratchpadPipelineController.run()
-                }
+            QLoggButton {
+                text: qsTr("Run pipeline")
+                variant: "primary"
+                enabled: !root.running && ScratchpadPipelineController.rawInput.length > 0
+                Accessible.name: qsTr("Run the decoder pipeline")
+                onClicked: ScratchpadPipelineController.run()
             }
         }
 
@@ -382,7 +291,7 @@ Rectangle {
         Rectangle {
             Layout.fillWidth: true
             implicitHeight: pipelineRow.implicitHeight + DesignTokens.space20
-            color: DesignTokens.surfaceBase
+            color: DesignTokens.surfaceLow
 
             Rectangle {
                 anchors.left: parent.left
@@ -398,8 +307,8 @@ Rectangle {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                anchors.leftMargin: DesignTokens.space20
-                anchors.rightMargin: DesignTokens.space20
+                anchors.leftMargin: DesignTokens.space24
+                anchors.rightMargin: DesignTokens.space24
                 spacing: DesignTokens.space8
 
                 Text {
@@ -421,7 +330,7 @@ Rectangle {
                     Text {
                         visible: root.stages.length === 0
                         height: 28
-                        text: qsTr("No decoders yet. Add one below or click the auto-detect badge.")
+                        text: qsTr("No decoders yet. Add one below or click the auto-detected badge.")
                         font.family: DesignTokens.fontUi
                         font.pixelSize: DesignTokens.fontSizeLabel
                         color: DesignTokens.textSecondary
@@ -459,12 +368,12 @@ Rectangle {
 
                                 readonly property color chipFg: {
                                     if (stageItem.failed) {
-                                        return DesignTokens.bannerErrorFg;
+                                        return DesignTokens.errorContainerFg;
                                     }
                                     if (stageItem.skipped) {
                                         return DesignTokens.textSecondary;
                                     }
-                                    return DesignTokens.onSecondary;
+                                    return DesignTokens.onPrimary;
                                 }
 
                                 width: chipRow.implicitWidth + DesignTokens.space16
@@ -472,12 +381,12 @@ Rectangle {
                                 radius: DesignTokens.radiusPill
                                 color: {
                                     if (stageItem.failed) {
-                                        return DesignTokens.bannerErrorBg;
+                                        return DesignTokens.errorContainer;
                                     }
                                     if (stageItem.skipped) {
                                         return DesignTokens.surfaceHigh;
                                     }
-                                    return DesignTokens.secondary;
+                                    return DesignTokens.primary;
                                 }
                                 border.width: stageItem.failed ? 1 : 0
                                 border.color: DesignTokens.severityError
@@ -491,11 +400,15 @@ Rectangle {
                                     anchors.centerIn: parent
                                     spacing: 2
 
-                                    IconButton {
+                                    QLoggIconButton {
                                         anchors.verticalCenter: parent.verticalCenter
+                                        implicitWidth: 22
+                                        implicitHeight: 22
                                         iconSource: "qrc:/qt/qml/QLogg/Ui/assets/icons/arrow-up.svg"
+                                        iconSize: 13
                                         iconRotation: -90
                                         iconColor: chipRect.chipFg
+                                        circular: true
                                         enabled: stageItem.index > 0 && !root.running
                                         Accessible.name: qsTr("Move stage %1 earlier").arg(stageItem.index + 1)
                                         onClicked: ScratchpadPipelineController.moveStage(stageItem.index, stageItem.index - 1)
@@ -513,20 +426,28 @@ Rectangle {
                                         Accessible.ignored: true
                                     }
 
-                                    IconButton {
+                                    QLoggIconButton {
                                         anchors.verticalCenter: parent.verticalCenter
+                                        implicitWidth: 22
+                                        implicitHeight: 22
                                         iconSource: "qrc:/qt/qml/QLogg/Ui/assets/icons/arrow-up.svg"
+                                        iconSize: 13
                                         iconRotation: 90
                                         iconColor: chipRect.chipFg
+                                        circular: true
                                         enabled: stageItem.index < root.stages.length - 1 && !root.running
                                         Accessible.name: qsTr("Move stage %1 later").arg(stageItem.index + 1)
                                         onClicked: ScratchpadPipelineController.moveStage(stageItem.index, stageItem.index + 1)
                                     }
 
-                                    IconButton {
+                                    QLoggIconButton {
                                         anchors.verticalCenter: parent.verticalCenter
+                                        implicitWidth: 22
+                                        implicitHeight: 22
                                         iconSource: "qrc:/qt/qml/QLogg/Ui/assets/icons/close.svg"
+                                        iconSize: 13
                                         iconColor: chipRect.chipFg
+                                        circular: true
                                         enabled: !root.running
                                         Accessible.name: qsTr("Remove stage %1").arg(stageItem.index + 1)
                                         onClicked: ScratchpadPipelineController.removeStage(stageItem.index)
@@ -537,9 +458,11 @@ Rectangle {
                     }
                 }
 
-                ActionButton {
+                QLoggButton {
                     Layout.alignment: Qt.AlignTop
-                    text: qsTr("Clear Chain")
+                    text: qsTr("Clear chain")
+                    variant: "ghost"
+                    compact: true
                     enabled: root.stages.length > 0 && !root.running
                     Accessible.name: qsTr("Remove all pipeline stages")
                     onClicked: ScratchpadPipelineController.clearStages()
@@ -547,11 +470,11 @@ Rectangle {
             }
         }
 
-        // Available nine decoders
+        // Available nine decoders strip
         Rectangle {
             Layout.fillWidth: true
             implicitHeight: decoderFlow.implicitHeight + DesignTokens.space16
-            color: DesignTokens.surfaceLow
+            color: DesignTokens.surfaceBase
 
             Rectangle {
                 anchors.left: parent.left
@@ -567,8 +490,8 @@ Rectangle {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                anchors.leftMargin: DesignTokens.space20
-                anchors.rightMargin: DesignTokens.space20
+                anchors.leftMargin: DesignTokens.space24
+                anchors.rightMargin: DesignTokens.space24
                 spacing: 6
 
                 Text {
@@ -585,13 +508,15 @@ Rectangle {
                 Repeater {
                     model: root.decoders
 
-                    delegate: ActionButton {
+                    delegate: QLoggButton {
                         id: decoderButton
 
                         required property var modelData
                         readonly property string decoderId: decoderButton.modelData ? String(decoderButton.modelData.id) : ""
 
                         text: decoderButton.modelData ? String(decoderButton.modelData.label) : ""
+                        variant: "outlined"
+                        compact: true
                         enabled: root.canAddStage && !root.running
                         Accessible.name: qsTr("Add %1 decoder stage").arg(decoderButton.text)
                         onClicked: ScratchpadPipelineController.addStage(decoderButton.decoderId)
@@ -625,7 +550,7 @@ Rectangle {
                     title: qsTr("Raw input")
 
                     Text {
-                        text: qsTr("%1 chars").arg(ScratchpadPipelineController.rawInput.length)
+                        text: qsTr("%1 bytes").arg(root.utf8ByteLength(ScratchpadPipelineController.rawInput))
                         font.family: DesignTokens.fontMono
                         font.pixelSize: 11
                         color: DesignTokens.textSecondary
@@ -671,26 +596,19 @@ Rectangle {
                 PaneHeader {
                     title: qsTr("Formatted output (preview cap: 1 MiB)")
 
-                    Rectangle {
+                    QLoggChip {
+                        visible: root.isValidJsonOutput
+                        pill: true
+                        tone: "success"
+                        monospace: true
+                        text: qsTr("Valid JSON · %1 lines").arg(root.outputLineCount)
+                    }
+
+                    QLoggChip {
                         visible: ScratchpadPipelineController.isHexPreview
-                        implicitWidth: hexText.implicitWidth + DesignTokens.space12
-                        implicitHeight: 20
-                        radius: DesignTokens.radiusPill
-                        color: DesignTokens.bannerInfoBg
-                        Accessible.role: Accessible.Indicator
-                        Accessible.name: hexText.text
-
-                        Text {
-                            id: hexText
-
-                            anchors.centerIn: parent
-                            text: qsTr("Hex + ASCII")
-                            font.family: DesignTokens.fontUi
-                            font.pixelSize: 11
-                            font.weight: Font.Medium
-                            color: DesignTokens.bannerInfoFg
-                            Accessible.ignored: true
-                        }
+                        pill: true
+                        tone: "info"
+                        text: qsTr("Hex + ASCII")
                     }
 
                     Text {
@@ -712,7 +630,8 @@ Rectangle {
                         id: outputArea
 
                         readOnly: true
-                        text: ScratchpadPipelineController.outputPreview
+                        textFormat: root.useJsonHighlight ? TextEdit.RichText : TextEdit.PlainText
+                        text: root.useJsonHighlight ? root.highlightedOutputHtml : root.rawOutput
                         placeholderText: qsTr("Decoded output appears here.")
                         Accessible.role: Accessible.EditableText
                         Accessible.name: qsTr("Formatted output preview")
@@ -723,7 +642,7 @@ Rectangle {
                 // 1 MiB truncated preview bar with full-output actions
                 Rectangle {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 40
+                    Layout.preferredHeight: 42
                     visible: ScratchpadPipelineController.isPreviewTruncated
                     color: DesignTokens.bannerWarnBg
 
@@ -732,8 +651,8 @@ Rectangle {
 
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: DesignTokens.space12
-                        anchors.rightMargin: DesignTokens.space8
+                        anchors.leftMargin: DesignTokens.space16
+                        anchors.rightMargin: DesignTokens.space12
                         spacing: DesignTokens.space8
 
                         Text {
@@ -748,20 +667,26 @@ Rectangle {
                             Accessible.ignored: true
                         }
 
-                        ActionButton {
+                        QLoggButton {
                             text: qsTr("Copy full")
+                            variant: "outlined"
+                            compact: true
                             Accessible.name: qsTr("Copy the full decoded output to the clipboard")
                             onClicked: ScratchpadPipelineController.copyFull()
                         }
 
-                        ActionButton {
+                        QLoggButton {
                             text: qsTr("Save to file")
+                            variant: "outlined"
+                            compact: true
                             Accessible.name: qsTr("Save the full decoded output to a file")
                             onClicked: saveDialog.open()
                         }
 
-                        ActionButton {
+                        QLoggButton {
                             text: qsTr("Open as tab")
+                            variant: "secondary"
+                            compact: true
                             Accessible.name: qsTr("Open the full decoded output as a read-only log tab")
                             onClicked: ScratchpadPipelineController.openAsTab()
                         }
@@ -771,7 +696,7 @@ Rectangle {
                 // Full-output actions when the preview is not truncated
                 Rectangle {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 40
+                    Layout.preferredHeight: 42
                     visible: !ScratchpadPipelineController.isPreviewTruncated && root.hasOutput
                     color: DesignTokens.surfaceLow
 
@@ -785,28 +710,34 @@ Rectangle {
 
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: DesignTokens.space12
-                        anchors.rightMargin: DesignTokens.space8
+                        anchors.leftMargin: DesignTokens.space16
+                        anchors.rightMargin: DesignTokens.space12
                         spacing: DesignTokens.space8
 
                         Item {
                             Layout.fillWidth: true
                         }
 
-                        ActionButton {
+                        QLoggButton {
                             text: qsTr("Copy full")
+                            variant: "outlined"
+                            compact: true
                             Accessible.name: qsTr("Copy the full decoded output to the clipboard")
                             onClicked: ScratchpadPipelineController.copyFull()
                         }
 
-                        ActionButton {
+                        QLoggButton {
                             text: qsTr("Save to file")
+                            variant: "outlined"
+                            compact: true
                             Accessible.name: qsTr("Save the full decoded output to a file")
                             onClicked: saveDialog.open()
                         }
 
-                        ActionButton {
+                        QLoggButton {
                             text: qsTr("Open as tab")
+                            variant: "secondary"
+                            compact: true
                             Accessible.name: qsTr("Open the full decoded output as a read-only log tab")
                             onClicked: ScratchpadPipelineController.openAsTab()
                         }
@@ -831,8 +762,8 @@ Rectangle {
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: DesignTokens.space12
-                anchors.rightMargin: DesignTokens.space12
+                anchors.leftMargin: DesignTokens.space16
+                anchors.rightMargin: DesignTokens.space16
                 spacing: DesignTokens.space16
 
                 Text {

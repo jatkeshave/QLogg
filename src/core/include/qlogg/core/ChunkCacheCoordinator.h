@@ -81,12 +81,14 @@ private:
         std::shared_ptr<const ChunkBuffer> buffer;
         std::size_t accountedBytes = 0;
         std::list<CacheKey>::iterator lruIt{};
+        std::list<ByteOffset>::iterator tabLruIt{};
     };
 
     struct TabState {
         std::size_t quotaBytes = kDefaultPerTabCacheBytes;
         std::size_t residentBytes = 0;
         std::uint64_t epoch = 0;
+        std::list<ByteOffset> lru;
     };
 
     struct InFlightLoad {

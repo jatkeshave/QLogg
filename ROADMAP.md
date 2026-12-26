@@ -3,68 +3,69 @@
 
 # QLogg Roadmap
 
-This document tracks completed releases, planned milestones, and backlog ideas
-for **QLogg** (`io.github.jatkeshave.QLogg`).
+Tracks completed releases, planned milestones, and backlog items for **QLogg**
+(`io.github.jatkeshave.QLogg`).
 
-> **Platform Notice:** QLogg `v0.1.x` supports **Linux only** (`x86_64` and
-> `aarch64`). **macOS is not supported at this moment** — configuring on Darwin
-> fails fast in `CMakeLists.txt`. Planned macOS support is scoped under `v0.2.0`
-> below.
+> **Platform:** `v0.1.x` supports **Linux** (`x86_64` and `aarch64`).
+> Configuring on macOS fails fast in `CMakeLists.txt`; macOS support is scoped
+> under `v0.2.0`.
 
 ## v0.1.0 (Current — Linux)
 
-Delivered in `v0.1.0` on Linux (`x86_64` and `aarch64`):
+Shipped in `v0.1.0` on Linux (`x86_64` and `aarch64`):
 
-- **Architecture & Core Engine (`qlogg_core`):**
-  - Stateless `pread()` I/O with a bounded random-access LRU chunk cache
+- **Core engine (`qlogg_core`):**
+  - Stateless `pread()` I/O with a bounded per-tab and global LRU chunk cache
     (`ChunkCacheCoordinator`) and dedicated sequential scan descriptor.
-  - Two-tier 64-line sparse checkpoint index with giant-line auxiliary offsets
-    and dual monotonic snapshot counters (`ContentGeneration` / `SnapshotEpoch`).
-  - Two-stage single-line regex and literal search powered by Vectorscan SIMD
-    with `libpcre2-8` fallback and segmented `CRoaring` match sets.
-  - `libarchive` disk-backed extraction and `stdin` spooling under
+  - Two-tier 64-line sparse checkpoint index with `std::memchr` newline
+    scanning, giant-line auxiliary offsets, and dual monotonic snapshot counters
+    (`ContentGeneration` / `SnapshotEpoch`).
+  - Two-stage single-line regex and literal search using Vectorscan SIMD with
+    `libpcre2-8` fallback, thread-local `pcre2_match_data`, and segmented
+    `CRoaring` match sets.
+  - Disk-backed `libarchive` extraction and `stdin` spooling under
     `$XDG_CACHE_HOME/qlogg/extracted/`, `uchardet` + BOM/NUL encoding detection,
     SHA-256 hashing, and Qt-free Scratchpad transforms.
   - Linux `inotify` + Flatpak Document Portal-aware file watching with
-    folder-portal escalation for rename-based log rotation (`tail -F`).
-- **Qt 6.8 Application Bridge (`qlogg_app`):**
-  - Custom 64-bit `LogViewportItem` and `MatchOverviewBarItem`
-    (`QQuickPaintedItem`), ICU-backed text decoding, `StreamingJsonFormatter`,
-    XML formatter, single-instance `QLocalServer` IPC, atomic `config.json`
-    (`schemaVersion: 1`), and diagnostics reporting.
+    inode-reuse rotation recovery and folder-portal escalation (`tail -F`).
+- **Qt 6.8 application bridge (`qlogg_app`):**
+  - Custom 64-bit `LogViewportItem` (`QQuickItem::updatePaintNode()` pooled
+    row-tile rendering) and `MatchOverviewBarItem` (`QQuickPaintedItem`).
+  - ICU-backed decoding, `StreamingJsonFormatter`, XML formatter, single-instance
+    `QLocalServer` IPC, atomic `config.json` (`schemaVersion: 1`), and
+    diagnostics reporting.
 - **Material 3 UI (`qlogg_ui`):**
-  - All five screens under a strict **Qt 6.8 API ceiling**: Main Log & Search
+  - Five desktop screens under a strict **Qt 6.8 API ceiling**: Main Log & Search
     Split View, Highlighters Configuration, Scratchpad & Payload Decoder,
     Preferences & Encoding Settings, and Predefined Filters & Archives.
-- **Packaging & Release Artifacts:**
-  - AppImage builds on Ubuntu 22.04 LTS (`glibc 2.35`) bundling Qt 6.8.3 LTS
-    for `x86_64` (Vectorscan `-DFAT_RUNTIME=ON`) and `aarch64` (ARMv8-A NEON).
+  - Shared `QLogg*` Material 3 primitives, monochrome Material Symbols SVG icons,
+    persistent active highlighter selection, and Light, Dark, and Follow System
+    themes.
+- **Packaging and release artifacts:**
+  - AppImages bundling Qt 6.8.3 LTS: `x86_64` built on Ubuntu 22.04 LTS
+    (`glibc 2.35`, Vectorscan `-DFAT_RUNTIME=ON`) and `aarch64` built on Ubuntu
+    24.04 LTS (`glibc 2.39`, ARMv8-A NEON).
   - Flatpak manifest targeting `org.kde.Platform//6.11` with portal-only
     permissions and desktop integration metadata.
 
-## v0.2.0 (Planned — macOS Support & Platform Polish)
+## v0.2.0 (Planned — macOS Support & Flathub)
 
-> **Status:** Planned. **macOS is not supported at this moment.**
-
-- **`FileWatchService` Darwin Backend:**
-  - Implement a `kqueue` / `FSEvents` file-watching backend to replace
-    Linux-only `sys/inotify.h` and `sys/eventfd.h`.
-  - Support Darwin `st_mtimespec` stat timestamps and BSD `statfs` semantics
-    (replacing Linux-only `sys/vfs.h`).
-- **`DiagnosticsReporter` & Runtime Paths:**
-  - Replace `/proc/cpuinfo` parsing with `sysctlbyname` CPU/SIMD feature
-    detection on macOS.
-  - Add macOS `StagingDir` path (`~/Library/Caches/QLogg/extracted`).
-  - Configure `SingleInstanceService` local-socket placement for macOS runtime
-    directories.
-- **Build, Packaging & CI:**
-  - Add macOS `.app` bundle and `.dmg` packaging rules in `CMakeLists.txt`.
-  - Set up Apple code signing and notarization.
+- **`FileWatchService` Darwin backend:**
+  - Add a `kqueue` / `FSEvents` backend to replace Linux-only `sys/inotify.h`
+    and `sys/eventfd.h`.
+  - Support Darwin `st_mtimespec` timestamps and BSD `statfs` (replacing
+    Linux-only `sys/vfs.h`).
+- **`DiagnosticsReporter` and runtime paths:**
+  - Replace `/proc/cpuinfo` parsing with `sysctlbyname` CPU and SIMD detection.
+  - Add macOS staging path (`~/Library/Caches/QLogg/extracted`).
+  - Place `SingleInstanceService` local sockets in macOS runtime directories.
+- **Build, packaging, and CI:**
+  - Add `.app` bundle and `.dmg` packaging rules in `CMakeLists.txt`.
+  - Configure Apple code signing and notarization.
   - Publish a Homebrew cask formula.
-  - Add GitHub Actions `macos-14` / `macos-15` CI runners (Apple Silicon
-    `arm64`).
-- **Linux Distribution:**
-  - Official Flathub submission for `io.github.jatkeshave.QLogg`.
+  - Add GitHub Actions `macos-14` / `macos-15` runners (Apple Silicon `arm64`).
+- **Linux distribution:**
+  - Submit `io.github.jatkeshave.QLogg` to Flathub.
 
 ## Future / Backlog
 

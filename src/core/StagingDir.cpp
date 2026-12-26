@@ -72,11 +72,10 @@ std::int64_t epochMillisecondsNow() {
 
 UniqueFd tryAcquireExclusiveLock(const std::filesystem::path& lockPath, bool createIfMissing) {
     const int flags = O_RDWR | O_CLOEXEC | (createIfMissing ? O_CREAT : 0);
-    const int rawFd = ::open(lockPath.c_str(), flags, 0600);
-    if (rawFd < 0) {
+    UniqueFd fd(::open(lockPath.c_str(), flags, 0600));
+    if (!fd.isValid()) {
         return UniqueFd{};
     }
-    UniqueFd fd(rawFd);
     if (::flock(fd.get(), LOCK_EX | LOCK_NB) < 0) {
         return UniqueFd{};
     }
@@ -441,12 +440,11 @@ Result<> StagingDir::writeMetaJson(std::string_view originalName, std::string_vi
     const std::string json = oss.str();
 
     const std::filesystem::path tmpMeta = dirPath_ / "meta.json.tmp";
-    const int rawFd = ::open(tmpMeta.c_str(), O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, 0600);
-    if (rawFd < 0) {
+    UniqueFd fd(::open(tmpMeta.c_str(), O_CREAT | O_WRONLY | O_TRUNC | O_CLOEXEC, 0600));
+    if (!fd.isValid()) {
         return makeError(ErrorCode::IoError,
                          std::string("Failed to open meta.json.tmp: ") + std::strerror(errno));
     }
-    UniqueFd fd(rawFd);
     if (!writeAllFd(fd.get(), json)) {
         std::error_code ec;
         std::filesystem::remove(tmpMeta, ec);

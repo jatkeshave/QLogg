@@ -585,6 +585,7 @@ void LogTabController::startIndexing(bool clearExisting, bool rerunSearchWhenDon
             m_latestSnapshot = m_res->indexer->snapshot();
             m_latestMatchSet.reset();
         }
+        m_publishedSearchRevision = ++m_searchRevision;
         m_totalLines = 0;
         emit totalLinesChanged();
         emit documentReset();
@@ -1096,13 +1097,12 @@ void LogTabController::requestParentFolderPortalAccess(const QUrl& folderUrl) {
         return;
     }
 
-    const int rawDirFd =
-        ::open(folderPath.toLocal8Bit().constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (rawDirFd < 0) {
+    qlogg::core::UniqueFd dirFd(
+        ::open(folderPath.toLocal8Bit().constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    if (!dirFd.isValid()) {
         setBanner(QStringLiteral("error"), tr("Failed to open selected folder."), {}, true);
         return;
     }
-    qlogg::core::UniqueFd dirFd(rawDirFd);
 
     struct stat st = {};
     if (::fstatat(dirFd.get(), basename.c_str(), &st, 0) != 0 || !S_ISREG(st.st_mode)) {
@@ -1143,6 +1143,7 @@ void LogTabController::runSearch() {
     }
     if (m_search.pattern().isEmpty()) {
         m_hasActiveSearchQuery = false;
+        m_publishedSearchRevision = ++m_searchRevision;
         m_search.setErrorMessage({});
         {
             std::lock_guard<std::mutex> lock(m_snapshotMutex);
@@ -1162,6 +1163,7 @@ void LogTabController::runSearch() {
     }
 
     m_hasActiveSearchQuery = true;
+    const std::uint64_t searchRev = ++m_searchRevision;
     m_search.setErrorMessage({});
     m_search.setSearching(true);
 
@@ -1179,21 +1181,25 @@ void LogTabController::runSearch() {
     auto res = m_res;
     QPointer<LogTabController> guard(this);
 
-    std::thread([guard, res, snap, query, lineEnding, gen, stopToken = stopSource.get_token()]() {
-        auto progressFn = [guard, gen](const std::shared_ptr<const qlogg::core::MatchSet>& ms) {
+    std::thread([guard, res, snap, query, lineEnding, gen, searchRev,
+                 stopToken = stopSource.get_token()]() {
+        auto progressFn = [guard, gen,
+                           searchRev](const std::shared_ptr<const qlogg::core::MatchSet>& ms) {
             if (!guard || !ms || ms->generation != gen) {
                 return;
             }
             QMetaObject::invokeMethod(
                 guard,
-                [guard, ms, gen]() {
-                    if (!guard || guard->m_generation != gen) {
+                [guard, ms, gen, searchRev]() {
+                    if (!guard || guard->m_generation != gen ||
+                        searchRev != guard->m_searchRevision) {
                         return;
                     }
                     {
                         std::lock_guard<std::mutex> lock(guard->m_snapshotMutex);
                         guard->m_latestMatchSet = ms;
                     }
+                    guard->m_publishedSearchRevision = searchRev;
                     const bool inv = guard->m_search.invertMatch();
                     guard->m_search.updateResults(ms->totalMatches(inv), ms->indeterminateCount,
                                                   ms->oversizedSkippedCount,
@@ -1214,8 +1220,8 @@ void LogTabController::runSearch() {
         }
         QMetaObject::invokeMethod(
             guard,
-            [guard, planRes, finalMs, gen]() {
-                if (!guard || guard->m_generation != gen) {
+            [guard, planRes, finalMs, gen, searchRev]() {
+                if (!guard || guard->m_generation != gen || searchRev != guard->m_searchRevision) {
                     return;
                 }
                 guard->m_search.setSearching(false);
@@ -1233,6 +1239,7 @@ void LogTabController::runSearch() {
                         std::lock_guard<std::mutex> lock(guard->m_snapshotMutex);
                         guard->m_latestMatchSet = finalMs;
                     }
+                    guard->m_publishedSearchRevision = searchRev;
                     const bool inv = guard->m_search.invertMatch();
                     guard->m_search.updateResults(
                         finalMs->totalMatches(inv), finalMs->indeterminateCount,
@@ -1388,7 +1395,7 @@ std::shared_ptr<const qlogg::core::MatchSet> LogTabController::latestMatchSet() 
 }
 
 std::shared_ptr<const qlogg::core::ISearchBackend> LogTabController::activeSearchBackend() const {
-    if (!m_res || !m_res->searchCoordinator) {
+    if (!m_hasActiveSearchQuery || !m_res || !m_res->searchCoordinator) {
         return nullptr;
     }
     return m_res->searchCoordinator->activeBackend();
