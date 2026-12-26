@@ -186,7 +186,7 @@ jobs:
       - name: Install Flatpak and org.kde.Platform//6.11 + org.kde.Sdk//6.11
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils debugedit
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive flathub \
             org.kde.Platform//6.11 \

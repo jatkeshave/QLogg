@@ -271,6 +271,8 @@ ENV QT_ROOT=/opt/qt/current \
 RUN apt-get update && apt-get install -y --no-install-recommends \
         file \
         libegl1 \
+        libglib2.0-0t64 \
+        libgssapi-krb5-2 \
         libwayland-client0 \
         libwayland-cursor0 \
         libwayland-egl1 \
@@ -285,6 +287,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libxcb-xinerama0 \
         libxcb-xkb1 \
         libxkbcommon-x11-0 \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && for bin in \
+        /opt/qt/current/libexec/qmlimportscanner \
+        /opt/qt/current/lib/libQt6Core.so.6 \
+        /opt/qt/current/lib/libQt6Gui.so.6 \
+        /opt/qt/current/lib/libQt6Qml.so.6 \
+        /opt/qt/current/lib/libQt6Quick.so.6 \
+        /opt/qt/current/lib/libQt6Svg.so.6; do \
+        out="$(ldd "${bin}")"; \
+        if echo "${out}" | grep -Fq "not found"; then \
+            echo "ERROR: Missing shared libraries for ${bin}:" >&2; \
+            echo "${out}" | grep -F "not found" >&2; \
+            exit 1; \
+        fi; \
+    done
 
 WORKDIR /workspace

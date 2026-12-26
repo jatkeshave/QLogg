@@ -155,7 +155,7 @@ jobs:
           cache-from: type=gha,scope=ubuntu2204-x86_64
           cache-to: type=gha,mode=max,scope=ubuntu2204-x86_64
 
-      - name: Build thin static-analysis layer (clang-tidy-18 + cppcheck)
+      - name: Build thin static-analysis layer (clang-tidy-18)
         run: |
           docker build -t qlogg-static-analysis:x86_64 - <<'EOF'
           FROM qlogg-ubuntu2204:x86_64
@@ -165,14 +165,13 @@ jobs:
               && apt-get update \
               && apt-get install -y --no-install-recommends \
                   clang-tidy-18 \
-                  cppcheck \
                   git \
               && rm -rf /var/lib/apt/lists/* \
               && update-alternatives --install /usr/bin/clang-tidy clang-tidy /usr/bin/clang-tidy-18 100 \
               && git config --global --add safe.directory /workspace
           EOF
 
-      - name: Run clang-tidy, cppcheck, all_qmllint, and qmlformat
+      - name: Run clang-tidy, all_qmllint, and qmlformat
         run: |
           docker run --rm \
             -v "$PWD:/workspace" \
@@ -184,23 +183,8 @@ jobs:
               mapfile -d "" -t cpp_files < <(find src -type f -name "*.cpp" -print0 | sort -z)
               if [ "${#cpp_files[@]}" -gt 0 ]; then
                 clang-tidy-18 -p build/ci-release "${cpp_files[@]}"
-                cppcheck \
-                  --library=qt \
-                  --library=posix \
-                  --enable=warning,style,performance,portability \
-                  --std=c++20 \
-                  --error-exitcode=1 \
-                  --inline-suppr \
-                  --suppressions-list=.cppcheck-suppressions \
-                  -I src/core/include \
-                  -I src/app \
-                  -q \
-                  --xml \
-                  --xml-version=2 \
-                  --output-file=build/ci-release/cppcheck.xml \
-                  "${cpp_files[@]}"
               else
-                echo "No C++ source files found under src/; skipping clang-tidy and cppcheck."
+                echo "No C++ source files found under src/; skipping clang-tidy."
               fi
 
               if [ -f src/ui/QLogg/Ui/CMakeLists.txt ]; then
@@ -211,10 +195,36 @@ jobs:
               fi
             '
 
+      - name: Run cppcheck (Ubuntu 24.04)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cppcheck
+          mkdir -p build/ci-release
+          mapfile -d "" -t cpp_files < <(find src -type f -name "*.cpp" -print0 | sort -z)
+          if [ "${#cpp_files[@]}" -gt 0 ]; then
+            cppcheck \
+              --library=qt \
+              --library=posix \
+              --enable=warning,style,performance,portability \
+              --std=c++20 \
+              --error-exitcode=1 \
+              --inline-suppr \
+              --suppressions-list=.cppcheck-suppressions \
+              -I src/core/include \
+              -I src/app \
+              -q \
+              --xml \
+              --xml-version=2 \
+              --output-file=build/ci-release/cppcheck.xml \
+              "${cpp_files[@]}"
+          else
+            echo "No C++ source files found under src/; skipping cppcheck."
+          fi
+
       - name: Record cppcheck summary
         if: always()
         run: |
-          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
           import xml.etree.ElementTree as ET
           from pathlib import Path
 
@@ -349,7 +359,7 @@ jobs:
       - name: Install Flatpak and org.kde.Sdk//6.11
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils debugedit
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive flathub \
             org.kde.Platform//6.11 \
