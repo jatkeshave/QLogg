@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "ruleSets": [
+    {
+      "id": "default-severity",
+      "name": "Default Severity",
+      "rules": [
+        {
+          "id": "sev-error",
+          "enabled": true,
+          "pattern": "\\b(ERROR|FATAL|CRITICAL)\\b",
+          "isRegex": true,
+          "caseSensitive": true,
+          "scope": "matchSpan",
+          "fgColorHex": "#FCA5A5",
+          "bgColorHex": ""
+        },
+        {
+          "id": "sev-warn",
+          "enabled": true,
+          "pattern": "\\b(WARN|WARNING)\\b",
+          "isRegex": true,
+          "caseSensitive": true,
+          "scope": "matchSpan",
+          "fgColorHex": "#FCD34D",
+          "bgColorHex": ""
+        },
+        {
+          "id": "sev-info",
+          "enabled": true,
+          "pattern": "\\bINFO\\b",
+          "isRegex": true,
+          "caseSensitive": true,
+          "scope": "matchSpan",
+          "fgColorHex": "#7DD3FC",
+          "bgColorHex": ""
+        },
+        {
+          "id": "sev-debug",
+          "enabled": true,
+          "pattern": "\\b(DEBUG|TRACE)\\b",
+          "isRegex": true,
+          "caseSensitive": true,
+          "scope": "matchSpan",
+          "fgColorHex": "#9CA3AF",
+          "bgColorHex": ""
+        }
+      ]
+    },
+    {
+      "id": "http-incidents",
+      "name": "HTTP & Incident Triage",
+      "rules": [
+        {
+          "id": "line-fatal",
+          "enabled": true,
+          "pattern": "OutOfMemory|Killed process",
+          "isRegex": true,
+          "caseSensitive": false,
+          "scope": "wholeLine",
+          "fgColorHex": "#FEF2F2",
+          "bgColorHex": "#7F1D1D"
+        },
+        {
+          "id": "http-5xx",
+          "enabled": true,
+          "pattern": "\\bHTTP/[12](?:\\.\\d)?\\s+5\\d\\d\\b",
+          "isRegex": true,
+          "caseSensitive": true,
+          "scope": "matchSpan",
+          "fgColorHex": "#FCA5A5",
+          "bgColorHex": "#450A0A"
+        },
+        {
+          "id": "req-timeout",
+          "enabled": true,
+          "pattern": "timeout",
+          "isRegex": false,
+          "caseSensitive": false,
+          "scope": "matchSpan",
+          "fgColorHex": "#FDE68A",
+          "bgColorHex": ""
+        }
+      ]
+    }
+  ]
+}

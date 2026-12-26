@@ -8,6 +8,7 @@
 #include "qlogg/core/ChunkCacheCoordinator.h"
 #include "qlogg/core/DocumentSnapshot.h"
 #include "qlogg/core/FileWatchService.h"
+#include "qlogg/core/HighlighterEngine.h"
 #include "qlogg/core/IByteSource.h"
 #include "qlogg/core/ISearchBackend.h"
 #include "qlogg/core/ITextDecoder.h"
@@ -21,6 +22,7 @@
 #include <QList>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QUrl>
 #include <QVariantList>
 #include <QtQml/qqmlregistration.h>
@@ -61,6 +63,8 @@ class LogTabController : public QObject {
     Q_PROPERTY(double splitRatio READ splitRatio WRITE setSplitRatio NOTIFY splitRatioChanged)
     Q_PROPERTY(QString tailCacheStatusText READ tailCacheStatusText NOTIFY statusChanged)
     Q_PROPERTY(QString warningStatusText READ warningStatusText NOTIFY statusChanged)
+    Q_PROPERTY(bool isArchive READ isArchiveTab NOTIFY fileInfoChanged)
+    Q_PROPERTY(bool isExtracting READ isExtracting NOTIFY statusChanged)
 
 public:
     explicit LogTabController(QObject* parent = nullptr);
@@ -78,6 +82,9 @@ public:
     void openFileWithSession(const QString& path, const QString& encodingName, qint64 topLine,
                              int leftColumn, bool followTail, const QList<qint64>& bookmarks);
     void openStdin(int stdinFd = 0);
+    // Opens an already-staged file (e.g. Scratchpad "Open as tab"); holds handle.lockFd until
+    // the tab closes.
+    void openStagedHandle(qlogg::core::StagedHandle handle, const QString& displayName);
     void shutdownDetached();
 
     qlogg::core::TabId tabId() const noexcept {
@@ -198,7 +205,24 @@ public:
     void setStatFsFnForTesting(qlogg::core::StatFsFn statFsFn);
     void setWindowedFallbackIndicator(bool active);
     void setActiveTab(bool active);
+    void setStagingQuotaBytes(std::uint64_t bytes);
 
+    // Phase 3 highlighter snapshot consumed by LogViewportItem (GUI thread only).
+    void setHighlighterEngine(std::shared_ptr<const qlogg::core::HighlighterEngine> engine);
+    std::shared_ptr<const qlogg::core::HighlighterEngine> highlighterEngine() const {
+        return m_highlighter;
+    }
+
+    [[nodiscard]] bool isArchiveTab() const noexcept {
+        return m_isArchive;
+    }
+    [[nodiscard]] bool isExtracting() const noexcept {
+        return m_isExtracting;
+    }
+    // Staged directory held by this tab (archive extraction or staged handle), or empty.
+    [[nodiscard]] QString stagedDirPath() const {
+        return m_stagedDirPath;
+    }
     [[nodiscard]] bool isStdinTab() const noexcept {
         return m_isStdin;
     }
@@ -258,6 +282,7 @@ signals:
     void portalConfirmDialogRequested(const QString& fullPath);
     void jumpRequested(qint64 zeroBasedLine);
     void activeChanged(bool active);
+    void highlighterChanged();
 
 private:
     struct Resources {
@@ -291,6 +316,8 @@ private:
     void reclassifyLineEnding();
     void checkDecoderFallbackBanner();
     void attachSourceAndWatch(const QString& path, bool isStdin);
+    void openArchive(const QString& path);
+    void applyStagedResultBanner(bool truncated, const QStringList& warnings);
 
     qlogg::core::TabId m_tabId = 0;
     qlogg::core::ChunkCacheCoordinator* m_cache = nullptr;
@@ -326,6 +353,11 @@ private:
     bool m_bannerIsPortalAction = false;
     bool m_isActiveTab = true;
     bool m_isStdin = false;
+    bool m_isArchive = false;
+    bool m_isExtracting = false;
+    QString m_stagedDirPath;
+    std::uint64_t m_stagingQuotaBytes = qlogg::core::kDefaultStagingQuotaBytes;
+    std::shared_ptr<const qlogg::core::HighlighterEngine> m_highlighter;
 
     QString m_bannerSeverity = QStringLiteral("info");
     QString m_bannerMessage;

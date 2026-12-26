@@ -4,6 +4,7 @@
 #pragma once
 
 #include "qlogg/core/DocumentSnapshot.h"
+#include "qlogg/core/HighlighterEngine.h"
 #include "qlogg/core/IByteSource.h"
 #include "qlogg/core/ISearchBackend.h"
 #include "qlogg/core/ITextDecoder.h"
@@ -45,6 +46,8 @@ public:
         std::vector<qlogg::core::HighlightSpan> spans;
         std::vector<std::uint32_t> utf8ToRawOffsetMap; // Lazily populated
         std::size_t rawByteLength = 0;
+        std::uint32_t baseFgRgba = 0; // Phase 3 WholeLine highlighter base colors (0 = unset)
+        std::uint32_t baseBgRgba = 0;
         bool hasSpans = false;
         bool hasOffsetMap = false;
         bool windowedFallback = false;
@@ -261,6 +264,7 @@ public:
                          std::shared_ptr<const qlogg::core::DocumentSnapshot> snapshot,
                          std::shared_ptr<const qlogg::core::MatchSet> matchSet = nullptr,
                          std::shared_ptr<const qlogg::core::ISearchBackend> backend = nullptr);
+    void setDirectHighlighter(std::shared_ptr<const qlogg::core::HighlighterEngine> highlighter);
     void setVirtualTotalLinesForTesting(qint64 total);
     void setSelectionForTesting(TextPosition anchor, TextPosition active);
     void clearRowCache();
@@ -322,6 +326,7 @@ private:
         std::shared_ptr<const qlogg::core::MatchSet> matchSet;
         std::shared_ptr<const qlogg::core::ISearchBackend> backend;
         std::shared_ptr<const qlogg::core::ITextDecoder> decoder;
+        std::shared_ptr<const qlogg::core::HighlighterEngine> highlighter;
         bool inverted = false;
     };
 
@@ -338,6 +343,7 @@ private:
         const qlogg::core::MatchSet* matchSetPtr = nullptr;
         bool inverted = false;
         const qlogg::core::ISearchBackend* backendPtr = nullptr;
+        const qlogg::core::HighlighterEngine* highlighterPtr = nullptr;
         qint64 cursorLine = 0;
         bool hasSelection = false;
         TextPosition selAnchor{};
@@ -386,6 +392,7 @@ private:
     std::shared_ptr<const qlogg::core::DocumentSnapshot> m_directSnapshot;
     std::shared_ptr<const qlogg::core::MatchSet> m_directMatchSet;
     std::shared_ptr<const qlogg::core::ISearchBackend> m_directBackend;
+    std::shared_ptr<const qlogg::core::HighlighterEngine> m_directHighlighter;
     qint64 m_virtualTotalLinesOverride = -1;
 
     ViewportRowCache m_rowCache;

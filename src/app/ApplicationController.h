@@ -5,11 +5,16 @@
 
 #include "AppConfig.h"
 #include "ConfigStore.h"
+#include "HighlightersController.h"
 #include "LogTabController.h"
+#include "PredefinedFiltersController.h"
 #include "PreferencesController.h"
 #include "QtTextDecoder.h"
+#include "ScratchpadPipelineController.h"
 
 #include "qlogg/core/ChunkCacheCoordinator.h"
+#include "qlogg/core/HighlighterEngine.h"
+#include "qlogg/core/StagingDir.h"
 
 #include <QJSEngine>
 #include <QList>
@@ -36,6 +41,13 @@ class ApplicationController : public QObject {
         int activeTabIndex READ activeTabIndex WRITE setActiveTabIndex NOTIFY activeTabIndexChanged)
     Q_PROPERTY(qlogg::app::LogTabController* activeTab READ activeTab NOTIFY activeTabChanged)
     Q_PROPERTY(int activeScreen READ activeScreen WRITE setActiveScreen NOTIFY activeScreenChanged)
+    // Phase 3 Screen 1 highlighter selector (-1 = no highlighter).
+    Q_PROPERTY(
+        QStringList highlighterSetNames READ highlighterSetNames NOTIFY highlighterSnapshotChanged)
+    Q_PROPERTY(int activeHighlighterIndex READ activeHighlighterIndex WRITE
+                   setActiveHighlighterIndex NOTIFY highlighterSnapshotChanged)
+    Q_PROPERTY(
+        QString activeHighlighterName READ activeHighlighterName NOTIFY highlighterSnapshotChanged)
 
 public:
     explicit ApplicationController(QObject* parent = nullptr);
@@ -79,6 +91,11 @@ public:
     Q_INVOKABLE void updateWindowGeometry(int width, int height, bool maximized);
 
     void openStdinTab(int stdinFd = 0);
+    // Opens an already-staged file (Scratchpad "Open as tab") in a new read-only tab.
+    void openStagedHandle(qlogg::core::StagedHandle handle, const QString& displayName);
+    // Opens (or focuses, by canonical path) a log or archive path. Returns false on empty path.
+    bool openPath(const QString& path);
+    [[nodiscard]] bool isStagedDirOpen(const QString& dirPath) const;
     void handleIpcOpenFiles(const QStringList& paths, const QString& activationToken);
     void applyConfig(const AppConfig& config);
     void restoreSession();
@@ -111,6 +128,23 @@ public:
         return m_session;
     }
 
+    QStringList highlighterSetNames() const;
+    int activeHighlighterIndex() const;
+    Q_INVOKABLE void setActiveHighlighterIndex(int index);
+    QString activeHighlighterName() const;
+    std::shared_ptr<const qlogg::core::HighlighterEngine> highlighterEngine() const noexcept {
+        return m_highlighter;
+    }
+    HighlightersController* highlightersController() noexcept {
+        return m_highlighters.get();
+    }
+    ScratchpadPipelineController* scratchpadController() noexcept {
+        return m_scratchpad.get();
+    }
+    PredefinedFiltersController* predefinedFiltersController() noexcept {
+        return m_predefinedFilters.get();
+    }
+
 signals:
     void tabsChanged();
     void activeTabIndexChanged();
@@ -122,6 +156,9 @@ signals:
 
 private:
     void initializeStoreAndPreferences();
+    void initializePhase3Controllers();
+    void resyncConfigFromStore();
+    void rebuildHighlighterSnapshot();
     void configureTabFromConfig(LogTabController& tab);
     void openLocalPath(const QString& path);
     static QString canonicalizePath(const QString& path);
@@ -134,6 +171,12 @@ private:
     SessionState m_session;
     std::shared_ptr<QtTextDecoder> m_textDecoder;
     std::unique_ptr<PreferencesController> m_preferences;
+    std::unique_ptr<HighlightersController> m_highlighters;
+    std::unique_ptr<ScratchpadPipelineController> m_scratchpad;
+    std::unique_ptr<PredefinedFiltersController> m_predefinedFilters;
+    std::shared_ptr<const qlogg::core::HighlighterEngine> m_highlighter;
+    QString m_activeHighlighterId;
+    bool m_highlighterDisabled = false;
     std::size_t m_workerThreads = 1;
     qlogg::core::TabId m_nextTabId = 1;
 

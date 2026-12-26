@@ -5,6 +5,7 @@
 
 #include "LoggingCategories.h"
 
+#include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QWindow>
@@ -42,6 +43,16 @@ ApplicationController::~ApplicationController() {
     if (m_preferences && PreferencesController::instance() == m_preferences.get()) {
         PreferencesController::setInstance(nullptr);
     }
+    if (m_highlighters && HighlightersController::instance() == m_highlighters.get()) {
+        HighlightersController::setInstance(nullptr);
+    }
+    if (m_scratchpad && ScratchpadPipelineController::instance() == m_scratchpad.get()) {
+        ScratchpadPipelineController::setInstance(nullptr);
+    }
+    if (m_predefinedFilters &&
+        PredefinedFiltersController::instance() == m_predefinedFilters.get()) {
+        PredefinedFiltersController::setInstance(nullptr);
+    }
     if (s_instance == this) {
         s_instance = nullptr;
     }
@@ -54,6 +65,153 @@ void ApplicationController::initializeStoreAndPreferences() {
     m_preferences = std::make_unique<PreferencesController>(
         m_configStore, [this](const AppConfig& cfg) { applyConfig(cfg); }, this);
     applyConfig(m_config);
+    initializePhase3Controllers();
+}
+
+void ApplicationController::initializePhase3Controllers() {
+    m_highlighters = std::make_unique<HighlightersController>(m_configStore, this);
+    connect(m_highlighters.get(), &HighlightersController::ruleSetsSaved, this, [this]() {
+        // Apply the set the user just saved on Screen 2 to every open Screen 1 tab.
+        const auto& sets = m_highlighters->ruleSetConfigs();
+        const int idx = m_highlighters->activeSetIndex();
+        if (idx >= 0 && idx < sets.size()) {
+            m_activeHighlighterId = sets.at(idx).id;
+            m_highlighterDisabled = false;
+        }
+        resyncConfigFromStore();
+        rebuildHighlighterSnapshot();
+    });
+
+    m_scratchpad = std::make_unique<ScratchpadPipelineController>(this);
+
+    m_predefinedFilters = std::make_unique<PredefinedFiltersController>(m_configStore, this);
+    m_predefinedFilters->setOpenPathFn([this](const QString& path) { return openPath(path); });
+    m_predefinedFilters->setScreenSwitchFn([this](int screen) { setActiveScreen(screen); });
+    m_predefinedFilters->setIsDirOpenFn(
+        [this](const QString& dirPath) { return isStagedDirOpen(dirPath); });
+    m_predefinedFilters->setConfigPersistedFn([this]() { resyncConfigFromStore(); });
+    m_predefinedFilters->setApplyQueryFn(
+        [this](const QString& pattern, bool isRegex, bool caseSensitive, bool combineOr) {
+            LogTabController* tab = activeTab();
+            if (tab == nullptr) {
+                return false;
+            }
+            SearchController* search = tab->search();
+            if (combineOr) {
+                if (!search->combineOrWith(pattern, isRegex)) {
+                    return false;
+                }
+            } else {
+                search->setPattern(pattern);
+                search->setIsRegex(isRegex);
+                search->setCaseSensitive(caseSensitive);
+            }
+            search->runSearch();
+            return true;
+        });
+
+    if (!m_config.highlighterSets.isEmpty()) {
+        m_activeHighlighterId = m_config.highlighterSets.constFirst().id;
+    }
+    rebuildHighlighterSnapshot();
+}
+
+void ApplicationController::resyncConfigFromStore() {
+    // Keep PreferencesController's working copy in sync so its next save does not overwrite
+    // highlighter sets, predefined filters, or favorites written by Phase 3 controllers.
+    m_config = m_configStore.currentConfig();
+    if (m_preferences) {
+        m_preferences->reloadFromStore();
+    }
+    if (m_predefinedFilters) {
+        m_predefinedFilters->reloadFromStore();
+    }
+}
+
+void ApplicationController::rebuildHighlighterSnapshot() {
+    std::shared_ptr<const qlogg::core::HighlighterEngine> engine;
+    if (!m_highlighterDisabled) {
+        for (const HighlighterRuleSetConfig& set : m_config.highlighterSets) {
+            if (set.id != m_activeHighlighterId) {
+                continue;
+            }
+            qlogg::core::HighlighterRuleSet core;
+            core.id = set.id.toStdString();
+            core.name = set.name.toStdString();
+            for (const HighlighterRuleConfig& rule : set.rules) {
+                qlogg::core::HighlighterRule r;
+                r.id = rule.id.toStdString();
+                r.enabled = rule.enabled;
+                r.pattern = rule.pattern.toStdString();
+                r.isRegex = rule.isRegex;
+                r.caseSensitive = rule.caseSensitive;
+                r.scope = rule.scope == HighlighterRuleScope::WholeLine
+                              ? qlogg::core::HighlighterScope::WholeLine
+                              : qlogg::core::HighlighterScope::MatchSpan;
+                r.fgColorHex = rule.fgColorHex.toStdString();
+                r.bgColorHex = rule.bgColorHex.toStdString();
+                core.rules.push_back(std::move(r));
+            }
+            auto compiled = qlogg::core::HighlighterEngine::compileShared(core);
+            if (qlogg::core::isOk(compiled)) {
+                engine = std::get<std::shared_ptr<const qlogg::core::HighlighterEngine>>(compiled);
+            } else {
+                qCWarning(lcUi) << "Highlighter set" << set.id << "failed to compile:"
+                                << QString::fromStdString(qlogg::core::getError(compiled).message);
+            }
+            break;
+        }
+    }
+    m_highlighter = std::move(engine);
+    for (LogTabController* tab : m_tabs) {
+        if (tab != nullptr) {
+            tab->setHighlighterEngine(m_highlighter);
+        }
+    }
+    emit highlighterSnapshotChanged();
+}
+
+QStringList ApplicationController::highlighterSetNames() const {
+    QStringList names;
+    names.reserve(m_config.highlighterSets.size());
+    for (const HighlighterRuleSetConfig& set : m_config.highlighterSets) {
+        names.append(set.name);
+    }
+    return names;
+}
+
+int ApplicationController::activeHighlighterIndex() const {
+    if (m_highlighterDisabled) {
+        return -1;
+    }
+    for (qsizetype i = 0; i < m_config.highlighterSets.size(); ++i) {
+        if (m_config.highlighterSets.at(i).id == m_activeHighlighterId) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+void ApplicationController::setActiveHighlighterIndex(int index) {
+    if (index < 0 || index >= m_config.highlighterSets.size()) {
+        if (m_highlighterDisabled) {
+            return;
+        }
+        m_highlighterDisabled = true;
+    } else {
+        const QString id = m_config.highlighterSets.at(index).id;
+        if (!m_highlighterDisabled && id == m_activeHighlighterId) {
+            return;
+        }
+        m_highlighterDisabled = false;
+        m_activeHighlighterId = id;
+    }
+    rebuildHighlighterSnapshot();
+}
+
+QString ApplicationController::activeHighlighterName() const {
+    const int idx = activeHighlighterIndex();
+    return idx >= 0 ? m_config.highlighterSets.at(idx).name : QString();
 }
 
 void ApplicationController::setInstance(ApplicationController* instance) {
@@ -92,6 +250,9 @@ void ApplicationController::applyConfig(const AppConfig& config) {
             configureTabFromConfig(*tab);
         }
     }
+    if (m_predefinedFilters) {
+        m_predefinedFilters->refreshStagedArchives();
+    }
 }
 
 void ApplicationController::configureTabFromConfig(LogTabController& tab) {
@@ -107,6 +268,10 @@ void ApplicationController::configureTabFromConfig(LogTabController& tab) {
     tab.setPollIntervalMs(m_config.encoding.pollIntervalMs);
     tab.setDefaultFallbackEncoding(
         LogTabController::encodingFromString(m_config.encoding.defaultFallback));
+    constexpr std::uint64_t kGiB = std::uint64_t{1024} * std::uint64_t{1024} * std::uint64_t{1024};
+    tab.setStagingQuotaBytes(
+        static_cast<std::uint64_t>(std::max(1, m_config.archives.cacheQuotaGiB)) * kGiB);
+    tab.setHighlighterEngine(m_highlighter);
 }
 
 void ApplicationController::restoreSession() {
@@ -171,6 +336,7 @@ void ApplicationController::saveSession() {
     for (int i = 0; i < m_tabs.size(); ++i) {
         const LogTabController* tab = m_tabs.at(i);
         if (tab == nullptr || tab->isStdinTab() || tab->isPortalMount() ||
+            (!tab->isArchiveTab() && !tab->stagedDirPath().isEmpty()) ||
             ConfigStore::isPortalPath(tab->filePath()) || tab->filePath().isEmpty()) {
             continue;
         }
@@ -290,11 +456,18 @@ void ApplicationController::handleIpcOpenFiles(const QStringList& paths,
 }
 
 void ApplicationController::openLocalPath(const QString& path) {
+    static_cast<void>(openPath(path));
+}
+
+bool ApplicationController::openPath(const QString& path) {
+    if (path.trimmed().isEmpty()) {
+        return false;
+    }
     const QString canonical = canonicalizePath(path);
     for (int i = 0; i < m_tabs.size(); ++i) {
         if (m_tabs.at(i)->canonicalPath() == canonical) {
             setActiveTabIndex(i);
-            return;
+            return true;
         }
     }
 
@@ -306,6 +479,34 @@ void ApplicationController::openLocalPath(const QString& path) {
     emit tabsChanged();
     setActiveTabIndex(static_cast<int>(m_tabs.size()) - 1);
     tab->openFile(path);
+    return true;
+}
+
+void ApplicationController::openStagedHandle(qlogg::core::StagedHandle handle,
+                                             const QString& displayName) {
+    const qlogg::core::TabId tabId = m_nextTabId++;
+    auto* tab = new LogTabController(tabId, m_chunkCache, m_workerThreads, this, m_textDecoder);
+    configureTabFromConfig(*tab);
+
+    m_tabs.append(tab);
+    emit tabsChanged();
+    setActiveTabIndex(static_cast<int>(m_tabs.size()) - 1);
+    tab->openStagedHandle(std::move(handle), displayName);
+    setActiveScreen(0);
+}
+
+bool ApplicationController::isStagedDirOpen(const QString& dirPath) const {
+    if (dirPath.isEmpty()) {
+        return false;
+    }
+    const QString cleaned = QDir::cleanPath(dirPath);
+    for (const LogTabController* tab : m_tabs) {
+        if (tab != nullptr && !tab->stagedDirPath().isEmpty() &&
+            QDir::cleanPath(tab->stagedDirPath()) == cleaned) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void ApplicationController::openStdinTab(int stdinFd) {
@@ -358,6 +559,9 @@ void ApplicationController::nextTab() {
 
 void ApplicationController::sendSelectionToScratchpad(const QString& text) {
     emit scratchpadRequested(text);
+    if (m_scratchpad) {
+        m_scratchpad->setRawInput(text);
+    }
     setActiveScreen(2);
 }
 

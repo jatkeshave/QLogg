@@ -17,6 +17,8 @@ qt_add_qml_module(qlogg_app
         ConfigStore.cpp
         DiagnosticsReporter.h
         DiagnosticsReporter.cpp
+        HighlightersController.h
+        HighlightersController.cpp
         LoggingCategories.h
         LoggingCategories.cpp
         LogTabController.h
@@ -25,14 +27,20 @@ qt_add_qml_module(qlogg_app
         LogViewportItem.cpp
         MatchOverviewBarItem.h
         MatchOverviewBarItem.cpp
+        PredefinedFiltersController.h
+        PredefinedFiltersController.cpp
         PreferencesController.h
         PreferencesController.cpp
         QtTextDecoder.h
         QtTextDecoder.cpp
+        ScratchpadPipelineController.h
+        ScratchpadPipelineController.cpp
         SearchController.h
         SearchController.cpp
         SingleInstanceService.h
         SingleInstanceService.cpp
+        StreamingJsonFormatter.h
+        StreamingJsonFormatter.cpp
 )
 
 target_compile_definitions(qlogg_app

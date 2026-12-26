@@ -388,6 +388,12 @@ void LogViewportItem::setTabController(LogTabController* tab) {
                 clearRowCache();
             }
         });
+        connect(m_tab, &LogTabController::highlighterChanged, this, [this]() {
+            m_rowCache.clear();
+            ++m_appearanceRevision;
+            invalidateScrollBlitCache(false);
+            update();
+        });
     }
     emit tabControllerChanged();
     refreshFromTab();
@@ -626,6 +632,7 @@ LogViewportItem::ActiveContext LogViewportItem::resolveContext() const {
         ctx.matchSet = m_tab->latestMatchSet();
         ctx.backend = m_tab->activeSearchBackend();
         ctx.decoder = m_tab->textDecoder();
+        ctx.highlighter = m_tab->highlighterEngine();
         // Defensive null check on SearchController* accessor.
         // cppcheck-suppress knownConditionTrueFalse
         ctx.inverted = m_tab->search() && m_tab->search()->invertMatch();
@@ -644,6 +651,9 @@ LogViewportItem::ActiveContext LogViewportItem::resolveContext() const {
     }
     if (m_directBackend) {
         ctx.backend = m_directBackend;
+    }
+    if (m_directHighlighter) {
+        ctx.highlighter = m_directHighlighter;
     }
     if (!ctx.decoder) {
         static const auto s_fallbackDecoder =
@@ -687,6 +697,15 @@ void LogViewportItem::setDirectSource(std::shared_ptr<qlogg::core::IByteSource> 
     m_rowCache.clear();
     invalidateScrollBlitCache(false);
     refreshFromTab();
+}
+
+void LogViewportItem::setDirectHighlighter(
+    std::shared_ptr<const qlogg::core::HighlighterEngine> highlighter) {
+    m_directHighlighter = std::move(highlighter);
+    m_rowCache.clear();
+    ++m_appearanceRevision;
+    invalidateScrollBlitCache(false);
+    update();
 }
 
 void LogViewportItem::setVirtualTotalLinesForTesting(qint64 total) {
@@ -822,11 +841,27 @@ const ViewportRowCache::RowEntry* LogViewportItem::fetchRow(const ActiveContext&
     entry.rawByteLength = fullRawBytes;
     entry.windowedFallback = windowed;
 
+    // Stage 2 span assembly (Phase 3): highlighter MatchSpan spans first (top-to-bottom, last
+    // matching rule wins on overlap), then search spans appended last so DesignTokens search
+    // highlight colors are painted topmost. WholeLine rules provide row base colors.
+    if (ctx.highlighter && !utf8.empty()) {
+        qlogg::core::LineHighlightResult hl = ctx.highlighter->evaluateLine(utf8);
+        entry.baseFgRgba = hl.baseFgRgba.value_or(0U);
+        entry.baseBgRgba = hl.baseBgRgba.value_or(0U);
+        if (!hl.spans.empty()) {
+            entry.spans = std::move(hl.spans);
+            entry.hasSpans = true;
+        }
+    }
+
     if (ctx.backend && !utf8.empty()) {
         std::vector<qlogg::core::HighlightSpan> spans;
         auto spRes = ctx.backend->extractVisibleSpans(utf8, spans);
         if (qlogg::core::isOk(spRes) && !spans.empty()) {
-            entry.spans = std::move(spans);
+            for (auto& sp : spans) {
+                sp.source = qlogg::core::SpanSource::SearchMatch;
+            }
+            entry.spans.insert(entry.spans.end(), spans.begin(), spans.end());
             entry.hasSpans = true;
         }
     }
@@ -1059,6 +1094,7 @@ void LogViewportItem::paint(QPainter* painter) {
     key.matchSetPtr = ctx.matchSet.get();
     key.inverted = ctx.inverted;
     key.backendPtr = ctx.backend.get();
+    key.highlighterPtr = ctx.highlighter.get();
     key.cursorLine = m_cursorLine;
     key.hasSelection = m_hasSelection;
     key.selAnchor = m_selAnchor;
@@ -1188,7 +1224,13 @@ void LogViewportItem::paintRowText(QPainter* painter, const ViewportRowCache::Ro
     const std::int64_t skipCols = m_wrapLines ? 0 : static_cast<std::int64_t>(m_leftColumn);
 
     const std::string_view text = row.utf8Text;
+    const QColor baseFg = (row.baseFgRgba != 0U) ? QColor::fromRgba(row.baseFgRgba) : m_textColor;
 
+    // WholeLine highlighter base background (painted beneath selection and spans).
+    if (row.baseBgRgba != 0U) {
+        painter->fillRect(QRectF(textX, rowTop, static_cast<double>(textCols + 2) * cellW, rowH),
+                          QColor::fromRgba(row.baseBgRgba));
+    }
     // Selection highlight band
     if (isSelectedRow) {
         const std::int64_t sColByte = (fileLine == selStart.line) ? selStart.utf8ByteCol : 0;
@@ -1233,7 +1275,7 @@ void LogViewportItem::paintRowText(QPainter* painter, const ViewportRowCache::Ro
     double runStartX = textX;
     bool runHasSpan = false;
     QColor runBg;
-    QColor runFg = m_textColor;
+    QColor runFg = baseFg;
 
     auto flushRun = [&]() {
         if (run.empty()) {
@@ -1267,7 +1309,7 @@ void LogViewportItem::paintRowText(QPainter* painter, const ViewportRowCache::Ro
 
         // Check active spans covering byte pos
         bool hasSpan = false;
-        QColor fg = m_textColor;
+        QColor fg = baseFg;
         QColor bg;
         for (const auto& sp : row.spans) {
             if (pos >= sp.startByte && pos < sp.startByte + sp.lengthBytes) {
