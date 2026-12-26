@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 Keshav Jat
+# SPDX-License-Identifier: Apache-2.0
+#
+# Thin static-analysis layer on top of qlogg-ubuntu2204:x86_64 providing
+# clang-tidy-18 from apt.llvm.org with a SHA-256-verified signed-by keyring.
+
+ARG BASE_IMAGE=qlogg-ubuntu2204:x86_64
+FROM ${BASE_IMAGE}
+
+ARG DEBIAN_FRONTEND=noninteractive
+ARG LLVM_GPG_SHA256=8b2a587ffd672c4687e7581dad4b2f6c1bb2ad6b480cd9771ba2ff48e0b8c75d
+
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+
+RUN set -euo pipefail; \
+    install -d -m 0755 /etc/apt/keyrings; \
+    curl -fsSL -o /etc/apt/keyrings/apt.llvm.org.asc https://apt.llvm.org/llvm-snapshot.gpg.key; \
+    echo "${LLVM_GPG_SHA256}  /etc/apt/keyrings/apt.llvm.org.asc" | sha256sum -c -; \
+    chmod 0644 /etc/apt/keyrings/apt.llvm.org.asc; \
+    echo "deb [signed-by=/etc/apt/keyrings/apt.llvm.org.asc] https://apt.llvm.org/jammy/ llvm-toolchain-jammy-18 main" \
+        > /etc/apt/sources.list.d/llvm-18.list; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+        clang-tidy-18 \
+        git; \
+    rm -rf /var/lib/apt/lists/*; \
+    update-alternatives --install /usr/bin/clang-tidy clang-tidy /usr/bin/clang-tidy-18 100; \
+    git config --global --add safe.directory /workspace; \
+    clang-tidy --version
+
+WORKDIR /workspace

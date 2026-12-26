@@ -89,6 +89,7 @@ BUILD_DIR="${BUILD_DIR:-${REPO_ROOT}/build/appimage-${ARCH}}"
 APPDIR="${APPDIR:-${REPO_ROOT}/AppDir}"
 OUTPUT_DIR="${OUTPUT_DIR:-${REPO_ROOT}}"
 TOOLS_DIR="${TOOLS_DIR:-${BUILD_DIR}/tools}"
+LINUXDEPLOY_DIR="${LINUXDEPLOY_CACHE_DIR:-${TOOLS_DIR}}"
 
 APPIMAGE_FILENAME="QLogg-${QLOGG_VERSION}-${ARCH}.AppImage"
 APPIMAGE_PATH="${OUTPUT_DIR}/${APPIMAGE_FILENAME}"
@@ -112,9 +113,10 @@ echo "    REPO_ROOT : ${REPO_ROOT}"
 echo "    QT_ROOT   : ${QT_ROOT}"
 echo "    BUILD_DIR : ${BUILD_DIR}"
 echo "    APPDIR    : ${APPDIR}"
+echo "    TOOLS_DIR : ${LINUXDEPLOY_DIR}"
 echo "    OUTPUT    : ${APPIMAGE_PATH}"
 
-mkdir -p "${BUILD_DIR}" "${TOOLS_DIR}" "${OUTPUT_DIR}"
+mkdir -p "${BUILD_DIR}" "${TOOLS_DIR}" "${LINUXDEPLOY_DIR}" "${OUTPUT_DIR}"
 rm -rf "${APPDIR}"
 mkdir -p "${APPDIR}"
 
@@ -122,8 +124,8 @@ mkdir -p "${APPDIR}"
 LINUXDEPLOY_URL="https://github.com/linuxdeploy/linuxdeploy/releases/download/${LINUXDEPLOY_TAG}/linuxdeploy-${ARCH}.AppImage"
 LINUXDEPLOY_PLUGIN_QT_URL="https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/${LINUXDEPLOY_PLUGIN_QT_TAG}/linuxdeploy-plugin-qt-${ARCH}.AppImage"
 
-LINUXDEPLOY_BIN="${TOOLS_DIR}/linuxdeploy-${ARCH}.AppImage"
-LINUXDEPLOY_PLUGIN_QT_BIN="${TOOLS_DIR}/linuxdeploy-plugin-qt-${ARCH}.AppImage"
+LINUXDEPLOY_BIN="${LINUXDEPLOY_DIR}/linuxdeploy-${ARCH}.AppImage"
+LINUXDEPLOY_PLUGIN_QT_BIN="${LINUXDEPLOY_DIR}/linuxdeploy-plugin-qt-${ARCH}.AppImage"
 
 download_verified "${LINUXDEPLOY_URL}" "${LINUXDEPLOY_SHA256}" "${LINUXDEPLOY_BIN}" "linuxdeploy-${ARCH}"
 download_verified "${LINUXDEPLOY_PLUGIN_QT_URL}" "${LINUXDEPLOY_PLUGIN_QT_SHA256}" "${LINUXDEPLOY_PLUGIN_QT_BIN}" "linuxdeploy-plugin-qt-${ARCH}"
@@ -150,9 +152,11 @@ DESTDIR="${APPDIR}" cmake --install "${BUILD_DIR}"
 # Include license and LGPLv3 §4(d)(1) replacement notices inside AppDir.
 install -d "${APPDIR}/usr/share/doc/qlogg"
 for legal_file in LICENSE NOTICE THIRD_PARTY_NOTICES.md; do
-    if [[ -f "${REPO_ROOT}/${legal_file}" ]]; then
-        install -m 0644 "${REPO_ROOT}/${legal_file}" "${APPDIR}/usr/share/doc/qlogg/${legal_file}"
+    if [[ ! -f "${REPO_ROOT}/${legal_file}" ]]; then
+        echo "ERROR: Required legal notice file missing at ${REPO_ROOT}/${legal_file}" >&2
+        exit 1
     fi
+    install -m 0644 "${REPO_ROOT}/${legal_file}" "${APPDIR}/usr/share/doc/qlogg/${legal_file}"
 done
 
 DESKTOP_FILE="${APPDIR}/usr/share/applications/io.github.jatkeshave.QLogg.desktop"
