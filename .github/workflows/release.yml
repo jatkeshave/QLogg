@@ -345,9 +345,17 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Download release package artifacts
+      - name: Download AppImage release artifacts
         uses: actions/download-artifact@v4
         with:
+          pattern: appimage-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Download Flatpak release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: flatpak-*
           path: release-assets
           merge-multiple: true
 
