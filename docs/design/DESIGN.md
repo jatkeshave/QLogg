@@ -3,10 +3,9 @@
 
 # QLogg — Material 3 Design System Reference
 
-Authored offline from the inlined token and layout specification in
-[docs/designs/qlogg.md](../designs/qlogg.md) (Technical Plan §5.2–§5.3).
-Optional online visual reference: Google Stitch project `16577388378866819737`
-(`QLogg — Material 3 Design System`).
+Offline design token and layout reference for the `QLogg — Material 3` design
+system. Optional online visual reference: Google Stitch project
+`16577388378866819737` (`QLogg — Material 3 Design System`).
 
 > **Platform Constraint (Qt 6.8 API Ceiling):** All QML implementations under
 > `qlogg_ui` bind these tokens through the `DesignTokens` singleton and strictly

@@ -9,6 +9,13 @@ project(QLogg
     LANGUAGES CXX
 )
 
+if(APPLE)
+    message(FATAL_ERROR
+        "macOS is not supported at this moment (Linux only in v0.1.x). "
+        "See ROADMAP.md and README.md#roadmap for planned macOS support."
+    )
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)

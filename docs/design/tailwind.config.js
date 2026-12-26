@@ -3,7 +3,7 @@
 
 /**
  * Offline QLogg — Material 3 token map for reference HTML mockups.
- * Mirrors Technical Plan §5.2 of docs/designs/qlogg.md (Qt 6.8 API ceiling).
+ * Mirrors QLogg's Material 3 design tokens (Qt 6.8 API ceiling).
  */
 module.exports = {
   darkMode: "class",

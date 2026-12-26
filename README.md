@@ -8,9 +8,9 @@ desktop log viewer built with C++20 and Qt 6 QML following the `QLogg — Materi
 design system. It is designed for inspecting, live-tailing, regex-searching, and
 decoding log files and compressed archives up to `4 GiB` on `x86_64` and `aarch64`.
 
-> **Project Status:** Phase 0 (Foundation, governance, ADRs, design references, CI
-> skeleton, and bootstrap binary). See [docs/designs/qlogg.md](docs/designs/qlogg.md)
-> for the full specification and delivery phases.
+> **Project Status:** `v0.1.0` — Linux (`x86_64` & `aarch64`), Phases 0–4
+> complete. **macOS is not supported at this moment**; see [ROADMAP.md](ROADMAP.md)
+> for planned macOS support and future milestones.
 
 ## Three-Layer Architecture
 
@@ -35,7 +35,7 @@ QLogg separates engine logic, Qt integration, and presentation under a strict
 
 ## Installation & Folder-Portal Escalation
 
-### Flatpak (planned Phase 4)
+### Flatpak
 
 QLogg targets `org.kde.Platform//6.11` with portal-only permissions (no
 `--filesystem=host` and no `--share=network`):
@@ -53,7 +53,7 @@ non-blocking `StatusBanner` with a one-click **Grant folder access** action
 (`FolderDialog`). After confirming `<folder>/<basename>`, QLogg re-anchors the
 `(st_dev, st_ino)` baseline and monitors rotated inodes via `fstatat`/`openat`.
 
-### AppImage (planned Phase 4)
+### AppImage
 
 AppImages bundle Qt 6.8.3 LTS built on Ubuntu 22.04 LTS (`glibc 2.35`) for
 Ubuntu 22.04+ on `x86_64` (Vectorscan `-DFAT_RUNTIME=ON`) and `aarch64` (baseline
@@ -174,17 +174,26 @@ directly from the build tree without setting `LD_LIBRARY_PATH`. Install-tree
 targets (`cmake --install`) continue to use `$ORIGIN`-relative RPATH via
 `qt_standard_project_setup()` for portable AppImage and Flatpak packaging.
 
-## CLI Usage (Target Interface)
+## CLI Usage
 
 - `qlogg --version` — print version and exit `0`.
 - `qlogg --diagnostics` — print build, Qt, engine, and SIMD diagnostics and exit `0`.
-- `qlogg <file...>` — open files in the active instance (Phase 1+).
-- `qlogg --new-window [file...]` — launch an independent window (Phase 1+).
-- `qlogg -` — spool `stdin` into `$XDG_CACHE_HOME/qlogg/extracted/` (Phase 1+).
+- `qlogg <file...>` — open files in the active instance.
+- `qlogg --new-window [file...]` — launch an independent window.
+- `qlogg -` — spool `stdin` into `$XDG_CACHE_HOME/qlogg/extracted/`.
+
+## Roadmap
+
+**Platform Support:** QLogg `v0.1.x` supports **Linux only** (`x86_64` and
+`aarch64`). **macOS is not supported at this moment** (configuring on macOS fails
+fast in `CMakeLists.txt`).
+
+Planned milestones — including macOS support (`v0.2.0`), Flathub submission, and
+future backlog items — are tracked in [ROADMAP.md](ROADMAP.md).
 
 ## Documentation
 
-- Specification: [docs/designs/qlogg.md](docs/designs/qlogg.md)
+- Roadmap: [ROADMAP.md](ROADMAP.md)
 - Architecture Decision Records: [docs/adr/](docs/adr/)
   - [0001: `pread()` I/O and LRU Chunk Cache](docs/adr/0001-pread-lru-chunk-cache.md)
   - [0002: Custom C++ 64-Bit Viewport and Sparse Index](docs/adr/0002-custom-cpp-64bit-viewport-and-sparse-index.md)
