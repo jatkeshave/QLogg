@@ -1,0 +1,113 @@
+# SPDX-FileCopyrightText: 2026 Keshav Jat
+# SPDX-License-Identifier: Apache-2.0
+
+name: Toolchain Images
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'packaging/appimage/Dockerfile.*'
+  schedule:
+    # Weekly rebuild on Monday at 04:00 UTC to pick up security patches.
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: toolchain-images-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-base:
+    name: Build & push qlogg-${{ matrix.distro }}:${{ matrix.arch }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            distro: ubuntu2204
+            arch: x86_64
+            dockerfile: packaging/appimage/Dockerfile.ubuntu2204
+          - runner: ubuntu-24.04-arm
+            distro: ubuntu2404
+            arch: aarch64
+            dockerfile: packaging/appimage/Dockerfile.ubuntu2404
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push base toolchain image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: 'false'
+          DOCKER_BUILD_SUMMARY: 'false'
+        with:
+          context: packaging/appimage
+          file: ${{ matrix.dockerfile }}
+          push: true
+          provenance: false
+          sbom: false
+          tags: |
+            ghcr.io/jatkeshave/qlogg-${{ matrix.distro }}:${{ matrix.arch }}
+            ghcr.io/jatkeshave/qlogg-${{ matrix.distro }}:${{ matrix.arch }}-${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.distro }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.distro }}-${{ matrix.arch }}
+
+  build-static-analysis:
+    name: Build & push qlogg-static-analysis:x86_64
+    needs: build-base
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push static-analysis toolchain image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: 'false'
+          DOCKER_BUILD_SUMMARY: 'false'
+        with:
+          context: packaging/appimage
+          file: packaging/appimage/Dockerfile.static-analysis
+          build-args: BASE_IMAGE=ghcr.io/jatkeshave/qlogg-ubuntu2204:x86_64-${{ github.sha }}
+          push: true
+          provenance: false
+          sbom: false
+          tags: |
+            ghcr.io/jatkeshave/qlogg-static-analysis:x86_64
+            ghcr.io/jatkeshave/qlogg-static-analysis:x86_64-${{ github.sha }}
+          cache-from: type=gha,scope=static-analysis-x86_64
+          cache-to: type=gha,mode=max,scope=static-analysis-x86_64

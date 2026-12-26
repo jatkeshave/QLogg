@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 Keshav Jat
+# SPDX-License-Identifier: Apache-2.0
+
+name: Validate Linux Metadata
+description: Validate AppStream metainfo XML and rendered Freedesktop desktop entry.
+
+inputs:
+  metainfo-path:
+    description: Path to AppStream metainfo XML file.
+    required: false
+    default: packaging/linux/io.github.jatkeshave.QLogg.metainfo.xml
+  desktop-template-path:
+    description: Path to desktop entry template (.desktop.in).
+    required: false
+    default: packaging/linux/io.github.jatkeshave.QLogg.desktop.in
+  desktop-exec:
+    description: Replacement value for @QLOGG_DESKTOP_EXEC@.
+    required: false
+    default: qlogg %F
+  pedantic:
+    description: Pass --pedantic to appstreamcli validate.
+    required: false
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - name: Ensure metadata validation tools are installed
+      shell: bash
+      run: |
+        set -euo pipefail
+        missing=()
+        command -v appstreamcli >/dev/null 2>&1 || missing+=(appstream)
+        command -v desktop-file-validate >/dev/null 2>&1 || missing+=(desktop-file-utils)
+        if [ "${#missing[@]}" -gt 0 ]; then
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends "${missing[@]}"
+        fi
+
+    - name: Validate AppStream and desktop metadata
+      shell: bash
+      env:
+        METAINFO_PATH: ${{ inputs.metainfo-path }}
+        DESKTOP_TEMPLATE_PATH: ${{ inputs.desktop-template-path }}
+        DESKTOP_EXEC: ${{ inputs.desktop-exec }}
+        PEDANTIC: ${{ inputs.pedantic }}
+      run: |
+        set -euo pipefail
+        validate_args=(validate --no-net)
+        if [ "${PEDANTIC}" = "true" ]; then
+          validate_args+=(--pedantic)
+        fi
+        appstreamcli "${validate_args[@]}" "${METAINFO_PATH}"
+
+        desktop_out="${RUNNER_TEMP}/io.github.jatkeshave.QLogg.desktop"
+        python3 - "${DESKTOP_TEMPLATE_PATH}" "${desktop_out}" "${DESKTOP_EXEC}" <<'PY'
+        import sys
+        from pathlib import Path
+
+        src, dst, exec_val = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+        text = src.read_text(encoding="utf-8")
+        if "@QLOGG_DESKTOP_EXEC@" not in text:
+            raise SystemExit(f"ERROR: @QLOGG_DESKTOP_EXEC@ placeholder not found in {src}")
+        dst.write_text(text.replace("@QLOGG_DESKTOP_EXEC@", exec_val), encoding="utf-8")
+        PY
+        desktop-file-validate "${desktop_out}"
