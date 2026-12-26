@@ -184,11 +184,14 @@ install(TARGETS qlogg
 # Configure and install Freedesktop integration files when Phase 4 assets exist.
 set(_desktop_in "${CMAKE_SOURCE_DIR}/packaging/linux/io.github.jatkeshave.QLogg.desktop.in")
 if(EXISTS "${_desktop_in}")
+    # Both host/AppImage and Flatpak source desktop files must use standard
+    # "qlogg %F": Flatpak's exporter rejects literal "@@" arguments in source
+    # files/share/applications/*.desktop and wraps %F into
+    # "--file-forwarding ... @@ %F @@" automatically at install/export time.
     if(QLOGG_FLATPAK_BUILD)
-        set(QLOGG_DESKTOP_EXEC "qlogg @@ %F @@")
-    else()
-        set(QLOGG_DESKTOP_EXEC "qlogg %F")
+        message(STATUS "Configuring Flatpak desktop integration (Exec=qlogg %F)")
     endif()
+    set(QLOGG_DESKTOP_EXEC "qlogg %F")
     set(_desktop_out "${CMAKE_CURRENT_BINARY_DIR}/io.github.jatkeshave.QLogg.desktop")
     configure_file("${_desktop_in}" "${_desktop_out}" @ONLY)
     install(FILES "${_desktop_out}"

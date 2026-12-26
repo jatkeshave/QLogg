@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 Keshav Jat -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<component type="desktop-application">
+  <id>io.github.jatkeshave.QLogg</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+
+  <name>QLogg</name>
+  <summary>Read-only Linux Material 3 large log viewer</summary>
+
+  <developer id="io.github.jatkeshave">
+    <name>Keshav Jat</name>
+  </developer>
+
+  <description>
+    <p>
+      QLogg is an Apache-2.0 licensed, read-only Linux desktop log viewer designed
+      for backend engineers, SREs, and system developers inspecting multi-gigabyte
+      plain and compressed log files during incident response.
+    </p>
+    <ul>
+      <li>Fast pread() I/O with bounded LRU chunk caching and SIGBUS-free live tailing across truncation and rotation</li>
+      <li>Two-stage Vectorscan SIMD and libpcre2-8 regex search with CRoaring compressed match sets and synchronized split view</li>
+      <li>Custom 64-bit virtualized viewport supporting tens of millions of lines, bookmarks, horizontal windowing, and soft wrapping</li>
+      <li>Automatic BOM, NUL-byte, and uchardet encoding detection with one-click per-tab encoding override</li>
+      <li>Configurable ordered regex highlighters, offline chained Scratchpad payload decoders, and disk-staged compressed archive inspection</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">io.github.jatkeshave.QLogg.desktop</launchable>
+
+  <url type="homepage">https://github.com/jatkeshave/QLogg</url>
+  <url type="bugtracker">https://github.com/jatkeshave/QLogg/issues</url>
+  <url type="vcs-browser">https://github.com/jatkeshave/QLogg</url>
+
+  <provides>
+    <binary>qlogg</binary>
+  </provides>
+
+  <categories>
+    <category>Development</category>
+    <category>Utility</category>
+  </categories>
+
+  <keywords>
+    <keyword>log</keyword>
+    <keyword>logs</keyword>
+    <keyword>viewer</keyword>
+    <keyword>regex</keyword>
+    <keyword>tail</keyword>
+    <keyword>archive</keyword>
+    <keyword>diagnostics</keyword>
+  </keywords>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#93000B</color>
+    <color type="primary" scheme_preference="dark">#031427</color>
+  </branding>
+
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+
+  <requires>
+    <display_length compare="ge">960</display_length>
+  </requires>
+
+  <content_rating type="oars-1.1" />
+
+  <releases>
+    <release version="0.1.0" date="2026-12-20">
+      <description>
+        <p>Initial release of QLogg featuring 64-bit virtualized log viewing, Vectorscan SIMD and PCRE2-JIT regex search, live tailing with Flatpak folder-portal escalation, multi-encoding support, regex highlighters, chained Scratchpad payload decoders, and disk-staged compressed archive inspection.</p>
+      </description>
+    </release>
+  </releases>
+</component>
