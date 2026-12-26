@@ -1,0 +1,127 @@
+<!-- SPDX-FileCopyrightText: 2026 Keshav Jat -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>QLogg — Screen 3: Scratchpad &amp; Payload Decoder</title>
+  <style>
+    :root {
+      --surface: #F8F9FF; --surface-low: #F0F3FA; --surface-base: #E9EEF7;
+      --surface-high: #E1E8F2; --surface-highest: #D8E1ED;
+      --primary: #93000B; --on-primary: #FFFFFF;
+      --secondary: #006399; --on-secondary: #FFFFFF;
+      --text-primary: #111827; --text-secondary: #4B5563; --outline: #CBD5E1;
+      --live-bg: #15803D; --live-fg: #FFFFFF;
+      --font-display: "Space Grotesk", sans-serif;
+      --font-ui: "Inter", system-ui, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, monospace;
+    }
+    html.dark {
+      --surface: #031427; --surface-low: #081C33; --surface-base: #0D233D;
+      --surface-high: #142B47; --surface-highest: #1C3554;
+      --primary: #FFB4AB; --on-primary: #690005;
+      --secondary: #94CCFF; --on-secondary: #003353;
+      --text-primary: #E5E7EB; --text-secondary: #9CA3AF; --outline: #243B55;
+      --live-bg: #4ADE80; --live-fg: #052E16;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: var(--font-ui); font-size: 13px; background: var(--surface); color: var(--text-primary); height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+    .shell { display: flex; flex: 1; min-height: 0; }
+    .rail { width: 64px; flex: 0 0 64px; background: var(--surface-low); border-right: 1px solid var(--outline); display: flex; flex-direction: column; align-items: center; padding: 12px 0; gap: 8px; }
+    .rail a, .rail button { width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center; text-decoration: none; font-size: 10px; font-weight: 500; color: var(--text-secondary); border: none; background: transparent; cursor: pointer; }
+    .rail a.active { background: var(--surface-highest); color: var(--primary); font-weight: 600; }
+    .live-badge { font-size: 9px; font-weight: 700; padding: 2px 6px; border-radius: 9999px; background: var(--live-bg); color: var(--live-fg); margin-bottom: 4px; }
+    .spacer { flex: 1; }
+    .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+    .hdr { height: 52px; padding: 0 20px; background: var(--surface-low); border-bottom: 1px solid var(--outline); display: flex; align-items: center; gap: 12px; }
+    .hdr h1 { font-family: var(--font-display); font-size: 18px; line-height: 24px; }
+    .pipeline { padding: 10px 20px; background: var(--surface-base); border-bottom: 1px solid var(--outline); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .stage { padding: 5px 10px; border-radius: 9999px; background: var(--secondary); color: var(--on-secondary); font-size: 12px; font-weight: 500; }
+    .arrow { color: var(--text-secondary); font-weight: 600; }
+    .btn { padding: 5px 10px; border-radius: 6px; border: 1px solid var(--outline); background: var(--surface); color: var(--text-primary); font-size: 12px; font-weight: 500; cursor: pointer; }
+    .btn-primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+    .decoder-bar { padding: 8px 20px; background: var(--surface-low); border-bottom: 1px solid var(--outline); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11px; }
+    .split { flex: 1; display: grid; grid-template-columns: 1fr 1fr; min-height: 0; }
+    .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+    .pane + .pane { border-left: 1px solid var(--outline); }
+    .pane-hdr { height: 34px; padding: 0 12px; background: var(--surface-base); border-bottom: 1px solid var(--outline); display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; }
+    textarea { flex: 1; border: none; padding: 12px; resize: none; background: var(--surface); color: var(--text-primary); font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
+    .statusbar { height: 28px; flex: 0 0 28px; background: var(--surface-high); border-top: 1px solid var(--outline); display: flex; align-items: center; padding: 0 12px; gap: 16px; font-size: 12px; color: var(--text-secondary); }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <nav class="rail" aria-label="Primary Navigation">
+      <div class="live-badge">LIVE</div>
+      <a href="MainLogViewer.html">Logs</a>
+      <a href="HighlightersConfig.html">Rules</a>
+      <a class="active" href="ScratchpadDecoder.html">Decode</a>
+      <a href="PredefinedFilters.html">Filters</a>
+      <div class="spacer"></div>
+      <a href="PreferencesSettings.html">Prefs</a>
+      <button onclick="document.documentElement.classList.toggle('dark')">Theme</button>
+    </nav>
+    <div class="main">
+      <header class="hdr">
+        <h1>Scratchpad &amp; Payload Decoder</h1>
+        <span style="font-size:12px;color:var(--text-secondary)">Off-thread binary-safe pipeline · &le; 16 stages · 16 MiB/stage cap · 32 MiB working memory</span>
+        <div class="spacer"></div>
+        <button class="btn">Cancel</button>
+        <button class="btn btn-primary">Run Pipeline</button>
+      </header>
+      <div class="pipeline" aria-label="Active Chained Decoder Pipeline">
+        <span style="font-size:12px;color:var(--text-secondary);font-weight:600">Pipeline (4 / 16):</span>
+        <span class="stage">1. URL Decode</span><span class="arrow">&rarr;</span>
+        <span class="stage">2. Base64 Decode</span><span class="arrow">&rarr;</span>
+        <span class="stage">3. gzip / zlib</span><span class="arrow">&rarr;</span>
+        <span class="stage">4. JSON Format</span>
+        <div class="spacer"></div>
+        <button class="btn">Clear Chain</button>
+      </div>
+      <div class="decoder-bar" aria-label="Available Nine Decoders">
+        <span style="color:var(--text-secondary);font-weight:600;margin-right:4px">Add decoder:</span>
+        <button class="btn">JSON Format</button>
+        <button class="btn">XML Format</button>
+        <button class="btn">Base64</button>
+        <button class="btn">URL Decode</button>
+        <button class="btn">Hex / UTF-8</button>
+        <button class="btn">JWT Split</button>
+        <button class="btn">HTML Entities</button>
+        <button class="btn">Unix Timestamp</button>
+        <button class="btn">gzip / zlib</button>
+      </div>
+      <div class="split">
+        <section class="pane">
+          <div class="pane-hdr">
+            <span>Raw input</span>
+            <div class="spacer"></div>
+            <span style="font-weight:400;color:var(--text-secondary)">142 B</span>
+          </div>
+          <textarea readonly>H4sIAAAAAAAAA6tWKkktLlGyUlAqS8wpTtVRKi1OLULi5aZmFuQr6SgV5%2BcXJRZllgDFi0sSSzJzEktKlGoBy6l87z8AAAA%3D</textarea>
+        </section>
+        <section class="pane">
+          <div class="pane-hdr">
+            <span>Formatted output (preview cap: 1 MiB)</span>
+            <div class="spacer"></div>
+            <button class="btn">Copy full</button>
+            <button class="btn">Save to file</button>
+            <button class="btn">Open as tab</button>
+          </div>
+          <textarea readonly>{
+  "service": "gateway",
+  "status": 504,
+  "detail": "upstream timeout",
+  "timestamp": 1797736801
+}</textarea>
+        </section>
+      </div>
+    </div>
+  </div>
+  <footer class="statusbar">
+    <span>Limits: JSON/XML depth &le; 512 · XML attrs &le; 256 · entityExpansionLimit(2) · DTD rejected</span>
+    <div class="spacer"></div>
+    <span>Retained buffers: raw + stage k-1</span>
+  </footer>
+</body>
+</html>

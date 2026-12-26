@@ -1,0 +1,201 @@
+# SPDX-FileCopyrightText: 2026 Keshav Jat
+# SPDX-License-Identifier: Apache-2.0
+
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Static checks and formatting
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install lint tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang-format-18 \
+            python3-venv \
+            python3-yaml
+          python3 -m venv "$RUNNER_TEMP/lint-venv"
+          "$RUNNER_TEMP/lint-venv/bin/pip" install --no-cache-dir reuse cmakelang
+          echo "$RUNNER_TEMP/lint-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Check C++ formatting (clang-format-18)
+        run: |
+          dirs=""
+          for d in src tests benchmarks; do
+            if [ -d "$d" ]; then
+              dirs="$dirs $d"
+            fi
+          done
+          if [ -z "$dirs" ]; then
+            echo "No C++ source directories found; skipping clang-format-18."
+            exit 0
+          fi
+          find $dirs -type f \( -name '*.h' -o -name '*.cpp' \) \
+            -exec clang-format-18 --dry-run --Werror {} +
+
+      - name: Check CMake linting (cmake-lint)
+        run: |
+          cmake_files=""
+          for f in \
+            CMakeLists.txt \
+            src/core/CMakeLists.txt \
+            src/app/CMakeLists.txt \
+            src/ui/QLogg/Ui/CMakeLists.txt \
+            tests/CMakeLists.txt \
+            benchmarks/CMakeLists.txt \
+            cmake/*.cmake; do
+            if [ -f "$f" ]; then
+              cmake_files="$cmake_files $f"
+            fi
+          done
+          if [ -z "$cmake_files" ]; then
+            echo "No CMake files found; skipping cmake-lint."
+            exit 0
+          fi
+          cmake-lint $cmake_files
+
+      - name: Check REUSE compliance
+        run: |
+          if [ -f REUSE.toml ]; then
+            reuse lint
+          else
+            echo "REUSE.toml not present yet; skipping reuse lint."
+          fi
+
+      - name: Validate Flatpak manifest (when present)
+        run: |
+          if [ -f packaging/flatpak/io.github.jatkeshave.QLogg.yml ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends flatpak
+            flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+            flatpak install -y --noninteractive flathub org.flatpak.Builder
+            flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
+              manifest packaging/flatpak/io.github.jatkeshave.QLogg.yml
+          else
+            echo "Flatpak manifest not present yet (Phase 4); skipping flatpak-builder-lint."
+          fi
+
+  build-qt68-ubuntu2204:
+    name: Qt 6.8.3 LTS / Ubuntu 22.04 (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Build Ubuntu 22.04 Qt 6.8.3 toolchain image
+        run: |
+          docker build \
+            -f packaging/appimage/Dockerfile.ubuntu2204 \
+            -t qlogg-ubuntu2204:${{ matrix.arch }} \
+            packaging/appimage
+
+      - name: Configure, build, and test presets
+        run: |
+          docker run --rm \
+            -v "$PWD:/workspace" \
+            -w /workspace \
+            qlogg-ubuntu2204:${{ matrix.arch }} \
+            bash -euo pipefail -c '
+              cmake --preset ci-release
+              cmake --build --preset ci-release
+              ctest --preset ci-release --output-on-failure
+
+              if [ -f src/ui/QLogg/Ui/CMakeLists.txt ]; then
+                cmake --build build/ci-release --target all_qmllint
+                ./scripts/check-qmlformat.sh
+              else
+                echo "QML UI module not present yet; skipping all_qmllint and check-qmlformat."
+              fi
+
+              if [ -x build/ci-release/benchmarks/bench_4gb_log ]; then
+                QT_QPA_PLATFORM=offscreen build/ci-release/benchmarks/bench_4gb_log --smoke-256mib
+              else
+                echo "bench_4gb_log not present yet; skipping --smoke-256mib."
+              fi
+
+              cmake --preset ci-asan-ubsan
+              cmake --build --preset ci-asan-ubsan
+              ctest --preset ci-asan-ubsan --output-on-failure
+
+              cmake --preset ci-tsan
+              cmake --build --preset ci-tsan
+              ctest --preset ci-tsan --output-on-failure
+
+              cmake --preset ci-coverage
+              cmake --build --preset ci-coverage
+              ctest --preset ci-coverage --output-on-failure
+
+              if [ -d src/core ]; then
+                gcovr --root . --filter "src/core/" --exclude ".*moc_.*|.*qrc_.*" \
+                  --fail-under-line 85 --fail-under-branch 80
+              else
+                echo "src/core not present yet; skipping core coverage gate."
+              fi
+
+              if [ -d src/app ]; then
+                gcovr --root . --filter "src/app/" --exclude ".*moc_.*|.*qrc_.*" \
+                  --fail-under-line 75
+              else
+                echo "src/app not present yet; skipping app coverage gate."
+              fi
+            '
+
+  build-flatpak-kde611:
+    name: Flatpak org.kde.Sdk//6.11 (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Flatpak and org.kde.Sdk//6.11
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder
+          flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install -y --noninteractive flathub \
+            org.kde.Platform//6.11 \
+            org.kde.Sdk//6.11
+
+      - name: Build and test under org.kde.Sdk//6.11
+        run: |
+          if [ -f packaging/flatpak/io.github.jatkeshave.QLogg.yml ]; then
+            flatpak-builder --repo=repo --force-clean build-flatpak \
+              packaging/flatpak/io.github.jatkeshave.QLogg.yml
+          else
+            flatpak run --filesystem="$PWD" --command=bash org.kde.Sdk//6.11 \
+              -c "cmake --preset ci-release && cmake --build --preset ci-release && ctest --preset ci-release --output-on-failure"
+          fi

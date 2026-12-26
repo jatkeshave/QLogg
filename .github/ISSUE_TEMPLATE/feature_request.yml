@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2026 Keshav Jat
+# SPDX-License-Identifier: Apache-2.0
+
+name: Feature request
+description: Propose a capability or UX improvement aligned with QLogg v1 scope.
+title: "[Feat]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before proposing a feature, please confirm it does not conflict with QLogg's
+        v1 non-goals (in-place editing, remote fetching, user scripting/plugins,
+        Windows/macOS builds, Protobuf/FlatBuffers binary schemas, nested/encrypted
+        archives, seekable compressed indexing, or Qt 6.9–6.12-only modules).
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement
+      description: What workflow or incident-response task does this improve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the expected behavior across Screen 1–5, CLI, or engine layers.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: scope-check
+    attributes:
+      label: Scope & compatibility check
+      options:
+        - label: Compatible with QLogg's read-only log contract and offline/portal-only sandbox model
+          required: true
+        - label: Fits within the Qt 6.8 API ceiling (no Qt 6.9–6.12-only modules)
+          required: true
+        - label: Not listed under v1 Non-Goals in `docs/designs/qlogg.md`
+          required: true

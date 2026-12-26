@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: 2026 Keshav Jat
+# SPDX-License-Identifier: Apache-2.0
+
+* text=auto eol=lf
+
+# Shell scripts must keep LF endings
+*.sh text eol=lf
+
+# Binary assets and archives
+*.ttf binary
+*.otf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.gz binary
+*.zst binary
+*.xz binary
+*.bz2 binary
+*.zip binary
+*.tar binary

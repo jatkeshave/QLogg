@@ -1,0 +1,177 @@
+<!-- SPDX-FileCopyrightText: 2026 Keshav Jat -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>QLogg — Screen 4: Preferences &amp; Encoding Settings</title>
+  <style>
+    :root {
+      --surface: #F8F9FF; --surface-low: #F0F3FA; --surface-base: #E9EEF7;
+      --surface-high: #E1E8F2; --surface-highest: #D8E1ED;
+      --primary: #93000B; --on-primary: #FFFFFF;
+      --secondary: #006399; --on-secondary: #FFFFFF;
+      --text-primary: #111827; --text-secondary: #4B5563; --outline: #CBD5E1;
+      --live-bg: #15803D; --live-fg: #FFFFFF;
+      --font-display: "Space Grotesk", sans-serif;
+      --font-ui: "Inter", system-ui, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, monospace;
+    }
+    html.dark {
+      --surface: #031427; --surface-low: #081C33; --surface-base: #0D233D;
+      --surface-high: #142B47; --surface-highest: #1C3554;
+      --primary: #FFB4AB; --on-primary: #690005;
+      --secondary: #94CCFF; --on-secondary: #003353;
+      --text-primary: #E5E7EB; --text-secondary: #9CA3AF; --outline: #243B55;
+      --live-bg: #4ADE80; --live-fg: #052E16;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: var(--font-ui); font-size: 13px; background: var(--surface); color: var(--text-primary); height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+    .shell { display: flex; flex: 1; min-height: 0; }
+    .rail { width: 64px; flex: 0 0 64px; background: var(--surface-low); border-right: 1px solid var(--outline); display: flex; flex-direction: column; align-items: center; padding: 12px 0; gap: 8px; }
+    .rail a, .rail button { width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center; text-decoration: none; font-size: 10px; font-weight: 500; color: var(--text-secondary); border: none; background: transparent; cursor: pointer; }
+    .rail a.active { background: var(--surface-highest); color: var(--primary); font-weight: 600; }
+    .live-badge { font-size: 9px; font-weight: 700; padding: 2px 6px; border-radius: 9999px; background: var(--live-bg); color: var(--live-fg); margin-bottom: 4px; }
+    .spacer { flex: 1; }
+    .sidebar { width: 260px; flex: 0 0 260px; background: var(--surface-low); border-right: 1px solid var(--outline); padding: 16px; display: flex; flex-direction: column; gap: 6px; }
+    .sidebar h2 { font-family: var(--font-display); font-size: 18px; line-height: 24px; margin-bottom: 8px; }
+    .cat { padding: 10px 12px; border-radius: 12px; font-size: 13px; font-weight: 500; color: var(--text-secondary); cursor: pointer; }
+    .cat.active { background: var(--surface-highest); color: var(--primary); font-weight: 600; }
+    .content { flex: 1; overflow: auto; padding: 24px; display: flex; flex-direction: column; gap: 20px; max-width: 920px; }
+    .content h1 { font-family: var(--font-display); font-size: 24px; line-height: 32px; }
+    .card { background: var(--surface-low); border: 1px solid var(--outline); border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+    .card h3 { font-family: var(--font-display); font-size: 15px; line-height: 20px; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+    .row label { font-weight: 500; }
+    .hint { font-size: 12px; color: var(--text-secondary); }
+    .mono { font-family: var(--font-mono); font-size: 12px; }
+    .seg { display: inline-flex; border: 1px solid var(--outline); border-radius: 6px; overflow: hidden; }
+    .seg span { padding: 5px 12px; font-size: 12px; font-weight: 500; background: var(--surface); border-right: 1px solid var(--outline); cursor: pointer; }
+    .seg span:last-child { border-right: none; }
+    .seg span.active { background: var(--secondary); color: var(--on-secondary); }
+    .btn { padding: 6px 12px; border-radius: 6px; border: 1px solid var(--outline); background: var(--surface); color: var(--text-primary); font-size: 12px; font-weight: 500; cursor: pointer; }
+    .btn-primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+    .statusbar { height: 28px; flex: 0 0 28px; background: var(--surface-high); border-top: 1px solid var(--outline); display: flex; align-items: center; padding: 0 12px; gap: 16px; font-size: 12px; color: var(--text-secondary); }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <nav class="rail" aria-label="Primary Navigation">
+      <div class="live-badge">LIVE</div>
+      <a href="MainLogViewer.html">Logs</a>
+      <a href="HighlightersConfig.html">Rules</a>
+      <a href="ScratchpadDecoder.html">Decode</a>
+      <a href="PredefinedFilters.html">Filters</a>
+      <div class="spacer"></div>
+      <a class="active" href="PreferencesSettings.html">Prefs</a>
+      <button onclick="document.documentElement.classList.toggle('dark')">Theme</button>
+    </nav>
+    <aside class="sidebar" aria-label="Six Preference Categories">
+      <h2>Preferences</h2>
+      <div class="cat active">1. Engine &amp; Performance</div>
+      <div class="cat">2. View &amp; Typography</div>
+      <div class="cat">3. Encoding &amp; Tail</div>
+      <div class="cat">4. Archives &amp; Cache</div>
+      <div class="cat">5. Keyboard Shortcuts</div>
+      <div class="cat">6. About &amp; Licenses</div>
+    </aside>
+    <main class="content">
+      <h1>Preferences &amp; Encoding Settings</h1>
+
+      <!-- Reconciliation 1: pread() chunk cache selectors replacing mmap toggles -->
+      <section class="card">
+        <h3>Engine &amp; Performance (SIGBUS-Free <code>pread()</code> I/O)</h3>
+        <div class="row">
+          <div>
+            <label>Per-tab <code>pread()</code> chunk cache</label>
+            <div class="hint">256 KiB random-access LRU blocks; sequential scans bypass cache</div>
+          </div>
+          <div class="seg"><span class="active">64 MiB</span><span>128 MiB</span><span>256 MiB</span></div>
+        </div>
+        <div class="row">
+          <div>
+            <label>Global chunk-cache ceiling</label>
+            <div class="hint">Default 512 MiB; cold unpinned background tabs evict first</div>
+          </div>
+          <span class="mono">512 MiB</span>
+        </div>
+        <div class="row">
+          <div>
+            <label>Vectorscan SIMD acceleration</label>
+            <div class="hint">Disable to force <code>libpcre2-8</code> JIT/interpreter fallback</div>
+          </div>
+          <div class="seg"><span class="active">Enabled</span><span>Disabled</span></div>
+        </div>
+        <div class="row">
+          <div>
+            <label>Search worker threads</label>
+            <div class="hint">Auto: clamp(cores - 2, 1, 12); configurable up to 16</div>
+          </div>
+          <span class="mono">Auto (6)</span>
+        </div>
+      </section>
+
+      <!-- Reconciliation 2: $XDG_CACHE_HOME/qlogg/extracted/ replacing /tmp/qlogg-archive-cache -->
+      <section class="card">
+        <h3>Archives &amp; Cache</h3>
+        <div class="row">
+          <div>
+            <label>Extraction &amp; <code>stdin</code> staging directory</label>
+            <div class="hint">Disk-backed (never RAM-backed <code>/tmp</code> <code>tmpfs</code>); 512 MiB free reserve enforced</div>
+          </div>
+          <span class="mono">$XDG_CACHE_HOME/qlogg/extracted/</span>
+        </div>
+        <div class="row">
+          <div>
+            <label>Total archive cache quota</label>
+            <div class="hint">Per-extraction <code>flock()</code> protects open tabs from LRU eviction</div>
+          </div>
+          <div class="seg"><span class="active">8 GiB</span><span>16 GiB</span><span>32 GiB</span></div>
+        </div>
+        <div class="row">
+          <div>
+            <label>Portal FUSE polling interval</label>
+            <div class="hint">Used for Flatpak Document Portal mounts without <code>inotify</code></div>
+          </div>
+          <div class="seg"><span>100 ms</span><span class="active">250 ms</span><span>1000 ms</span></div>
+        </div>
+      </section>
+
+      <!-- Reconciliations 3 & 4: Apache-2.0, io.github.jatkeshave.QLogg, THIRD_PARTY_NOTICES.md, config.json, Diagnostics -->
+      <section class="card">
+        <h3>About &amp; Licenses</h3>
+        <div class="row">
+          <div>
+            <label>QLogg 0.1.0 — <code>io.github.jatkeshave.QLogg</code></label>
+            <div class="hint">Licensed under <strong>Apache-2.0</strong>. Third-party notices bundled in <code>THIRD_PARTY_NOTICES.md</code>: Qt 6 (LGPL-3.0-only), Vectorscan, <code>libpcre2-8</code>, CRoaring, <code>libarchive</code>, <code>uchardet</code> (LGPL-2.1-or-later), <code>zlib</code>, <code>zstd</code>, <code>liblzma</code>, <code>libbz2</code>, and OFL-1.1 fonts (Space Grotesk, Inter, JetBrains Mono).</div>
+          </div>
+          <button class="btn">View Notices</button>
+        </div>
+        <div class="row">
+          <div>
+            <label>Configuration store</label>
+            <div class="hint">Atomic saves via <code>QSaveFile</code> with <code>config.v&lt;N&gt;.bak.json</code> backups</div>
+          </div>
+          <span class="mono">config.json (schemaVersion: 1)</span>
+        </div>
+      </section>
+
+      <section class="card">
+        <h3>Diagnostics</h3>
+        <div class="row">
+          <div>
+            <label>System &amp; Engine Report</label>
+            <div class="hint mono">Qt 6.8.3 LTS · Vectorscan 5.4.11 (FAT_RUNTIME) · PCRE2-JIT OK · Portal: Host</div>
+          </div>
+          <button class="btn btn-primary">Copy diagnostics report</button>
+        </div>
+      </section>
+    </main>
+  </div>
+  <footer class="statusbar">
+    <span>Config: config.json (schemaVersion: 1)</span>
+    <div class="spacer"></div>
+    <span>License: Apache-2.0 · io.github.jatkeshave.QLogg</span>
+  </footer>
+</body>
+</html>

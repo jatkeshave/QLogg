@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2026 Keshav Jat
+# SPDX-License-Identifier: Apache-2.0
+
+# Formatter target: Ubuntu 24.04 packaged clang-format-18 (C++20)
+BasedOnStyle: LLVM
+Language: Cpp
+Standard: c++20
+IndentWidth: 4
+TabWidth: 4
+UseTab: Never
+BreakBeforeBraces: Attach
+ColumnLimit: 100
+PointerAlignment: Left
+ReferenceAlignment: Left
+AllowShortFunctionsOnASingleLine: Empty
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+NamespaceIndentation: None
+AccessModifierOffset: -4
+FixNamespaceComments: true
+SortIncludes: CaseSensitive
+IncludeBlocks: Regroup
+IncludeCategories:
+  # Corresponding header for the current .cpp file
+  - Regex: '^"(qlogg/)?[^/]+\.h"$'
+    Priority: 1
+    SortPriority: 1
+  # Project headers under qlogg/
+  - Regex: '^"qlogg/.*"'
+    Priority: 2
+    SortPriority: 2
+  # Other quoted local headers
+  - Regex: '^".*"'
+    Priority: 3
+    SortPriority: 3
+  # Qt and third-party angled headers
+  - Regex: '^<(Q|hs/|roaring/|pcre2|archive|uchardet|zlib|zstd|lzma|bzlib).*'
+    Priority: 4
+    SortPriority: 4
+  # C/C++ standard library and POSIX system headers
+  - Regex: '^<.*>'
+    Priority: 5
+    SortPriority: 5

@@ -1,0 +1,154 @@
+<!-- SPDX-FileCopyrightText: 2026 Keshav Jat -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>QLogg — Screen 1: Main Log &amp; Search Split View</title>
+  <style>
+    :root {
+      --surface: #F8F9FF; --surface-low: #F0F3FA; --surface-base: #E9EEF7;
+      --surface-high: #E1E8F2; --surface-highest: #D8E1ED;
+      --primary: #93000B; --on-primary: #FFFFFF;
+      --secondary: #006399; --on-secondary: #FFFFFF;
+      --text-primary: #111827; --text-secondary: #4B5563; --outline: #CBD5E1;
+      --err: #B91C1C; --warn: #B45309; --info: #0369A1; --dbg: #6B7280;
+      --match-bg: #FEF08A; --match-fg: #422006;
+      --banner-info-bg: #E0F2FE; --banner-info-fg: #0C4A6E;
+      --live-bg: #15803D; --live-fg: #FFFFFF;
+      --font-display: "Space Grotesk", sans-serif;
+      --font-ui: "Inter", system-ui, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, monospace;
+    }
+    html.dark {
+      --surface: #031427; --surface-low: #081C33; --surface-base: #0D233D;
+      --surface-high: #142B47; --surface-highest: #1C3554;
+      --primary: #FFB4AB; --on-primary: #690005;
+      --secondary: #94CCFF; --on-secondary: #003353;
+      --text-primary: #E5E7EB; --text-secondary: #9CA3AF; --outline: #243B55;
+      --err: #FCA5A5; --warn: #FCD34D; --info: #7DD3FC; --dbg: #94A3B8;
+      --match-bg: #854D0E; --match-fg: #FEF9C3;
+      --banner-info-bg: #082F49; --banner-info-fg: #BAE6FD;
+      --live-bg: #4ADE80; --live-fg: #052E16;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: var(--font-ui); font-size: 13px; line-height: 18px; background: var(--surface); color: var(--text-primary); height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+    .shell { display: flex; flex: 1; min-height: 0; }
+    .rail { width: 64px; flex: 0 0 64px; background: var(--surface-low); border-right: 1px solid var(--outline); display: flex; flex-direction: column; align-items: center; padding: 12px 0; gap: 8px; }
+    .rail a, .rail button { width: 44px; height: 44px; border-radius: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-decoration: none; font-size: 10px; font-weight: 500; color: var(--text-secondary); border: none; background: transparent; cursor: pointer; transition: background 150ms; }
+    .rail a.active { background: var(--surface-highest); color: var(--primary); font-weight: 600; }
+    .rail a:hover { background: var(--surface-high); }
+    .live-badge { font-size: 9px; font-weight: 700; padding: 2px 6px; border-radius: 9999px; background: var(--live-bg); color: var(--live-fg); margin-bottom: 4px; letter-spacing: 0.04em; }
+    .spacer { flex: 1; }
+    .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+    .tabs { height: 36px; background: var(--surface-low); border-bottom: 1px solid var(--outline); display: flex; align-items: center; padding: 0 8px; gap: 4px; }
+    .tab { padding: 6px 12px; border-radius: 6px 6px 0 0; font-size: 12px; font-weight: 500; color: var(--text-secondary); background: transparent; display: flex; align-items: center; gap: 8px; }
+    .tab.active { background: var(--surface); color: var(--text-primary); border: 1px solid var(--outline); border-bottom: none; }
+    .path-readout { margin-left: auto; font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .toolbar { height: 44px; background: var(--surface-base); border-bottom: 1px solid var(--outline); display: flex; align-items: center; padding: 0 12px; gap: 8px; }
+    .btn { padding: 5px 10px; border-radius: 6px; border: 1px solid var(--outline); background: var(--surface); color: var(--text-primary); font-size: 12px; font-weight: 500; cursor: pointer; }
+    .btn-primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+    .btn-toggle.on { background: var(--secondary); color: var(--on-secondary); border-color: var(--secondary); }
+    .banner { padding: 6px 12px; background: var(--banner-info-bg); color: var(--banner-info-fg); border-bottom: 1px solid var(--outline); display: flex; align-items: center; justify-content: space-between; font-size: 12px; }
+    .pane-row { flex: 1; display: flex; min-height: 0; }
+    .viewport { flex: 1; overflow: auto; font-family: var(--font-mono); font-size: 13px; line-height: 20px; background: var(--surface); }
+    .log-line { display: flex; padding: 0 8px; white-space: pre; }
+    .log-line:hover { background: var(--surface-low); }
+    .gutter { width: 88px; flex: 0 0 88px; text-align: right; padding-right: 12px; color: var(--text-secondary); user-select: none; border-right: 1px solid var(--outline); margin-right: 12px; }
+    .bm { color: var(--primary); font-weight: 700; margin-right: 4px; }
+    .lvl-err { color: var(--err); font-weight: 600; }
+    .lvl-warn { color: var(--warn); font-weight: 600; }
+    .lvl-info { color: var(--info); }
+    .lvl-dbg { color: var(--dbg); }
+    mark { background: var(--match-bg); color: var(--match-fg); border-radius: 3px; padding: 0 1px; }
+    .overview { width: 24px; flex: 0 0 24px; background: var(--surface-low); border-left: 1px solid var(--outline); position: relative; }
+    .overview-hit { position: absolute; left: 4px; right: 4px; height: 4px; border-radius: 9999px; background: var(--primary); opacity: 0.75; }
+    .overview-bm { position: absolute; left: 0; width: 4px; height: 4px; background: var(--secondary); }
+    .search-bar { height: 44px; background: var(--surface-base); border-top: 1px solid var(--outline); border-bottom: 1px solid var(--outline); display: flex; align-items: center; padding: 0 12px; gap: 6px; }
+    .search-input { flex: 1; height: 30px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--outline); background: var(--surface); color: var(--text-primary); font-family: var(--font-mono); font-size: 13px; }
+    .chip { padding: 4px 8px; border-radius: 6px; border: 1px solid var(--outline); background: var(--surface); color: var(--text-primary); font-family: var(--font-mono); font-size: 12px; cursor: pointer; }
+    .chip.on { background: var(--secondary); color: var(--on-secondary); border-color: var(--secondary); }
+    .results-hdr { height: 30px; background: var(--surface-low); border-bottom: 1px solid var(--outline); display: flex; align-items: center; padding: 0 12px; gap: 8px; font-size: 12px; font-weight: 500; }
+    .results-pane { height: 34%; min-height: 140px; overflow: auto; font-family: var(--font-mono); font-size: 13px; line-height: 20px; background: var(--surface); }
+    .statusbar { height: 28px; flex: 0 0 28px; background: var(--surface-high); border-top: 1px solid var(--outline); display: flex; align-items: center; padding: 0 12px; gap: 16px; font-size: 12px; font-weight: 500; color: var(--text-secondary); }
+    .badge { padding: 1px 8px; border-radius: 9999px; background: var(--surface-highest); color: var(--text-primary); font-size: 11px; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <nav class="rail" aria-label="Primary Navigation">
+      <div class="live-badge">LIVE</div>
+      <a class="active" href="MainLogViewer.html" title="Main Log &amp; Search">Logs</a>
+      <a href="HighlightersConfig.html" title="Highlighters">Rules</a>
+      <a href="ScratchpadDecoder.html" title="Scratchpad Decoder">Decode</a>
+      <a href="PredefinedFilters.html" title="Predefined Filters &amp; Archives">Filters</a>
+      <div class="spacer"></div>
+      <a href="PreferencesSettings.html" title="Preferences">Prefs</a>
+      <button onclick="document.documentElement.classList.toggle('dark')" title="Toggle Theme">Theme</button>
+    </nav>
+    <div class="main">
+      <div class="tabs">
+        <div class="tab active">prod-api.log (4.0 GiB)</div>
+        <div class="tab">worker-02.log.zst</div>
+        <span class="path-readout">/run/user/1000/doc/a9f3c2/prod-api.log</span>
+      </div>
+      <div class="toolbar">
+        <button class="btn btn-primary">Open</button>
+        <button class="btn btn-toggle on">Follow tail</button>
+        <button class="btn">Bookmarks (2)</button>
+        <button class="btn">Highlighter: Default SRE</button>
+        <button class="btn">Encoding: UTF-8</button>
+        <div class="spacer"></div>
+        <span style="font-size:12px;color:var(--text-secondary)">Ctrl+G Jump · Ctrl+B Mark</span>
+      </div>
+      <div class="banner">
+        <span>Document Portal single-file mount detected: rename-based rotation cannot be observed automatically. Using 250 ms metadata polling.</span>
+        <button class="btn">Grant folder access…</button>
+      </div>
+      <div class="pane-row">
+        <div class="viewport" aria-label="LogViewportItem">
+          <div class="log-line"><span class="gutter">42,918,101</span><span class="lvl-info">2026-12-20T03:20:01.104Z INFO  [gateway]</span> request_id=9c1a status=200 latency_ms=14</div>
+          <div class="log-line"><span class="gutter"><span class="bm">●</span>42,918,102</span><span class="lvl-warn">2026-12-20T03:20:01.118Z WARN  [pool]</span> connection pool approaching limit (92/100)</div>
+          <div class="log-line"><span class="gutter">42,918,103</span><span class="lvl-err">2026-12-20T03:20:01.209Z <mark>ERROR</mark> [db]</span> query <mark>timeout</mark> after 5000ms shard=us-east-2a</div>
+          <div class="log-line"><span class="gutter">42,918,104</span><span class="lvl-dbg">2026-12-20T03:20:01.211Z DEBUG [retry]</span> scheduling backoff attempt=2 delay_ms=400</div>
+          <div class="log-line"><span class="gutter">42,918,105</span><span class="lvl-err">2026-12-20T03:20:01.615Z <mark>FATAL</mark> [worker]</span> circuit breaker open for billing-rpc</div>
+          <div class="log-line"><span class="gutter"><span class="bm">●</span>42,918,106</span><span class="lvl-info">2026-12-20T03:20:01.622Z INFO  [payload]</span> eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...</div>
+        </div>
+        <div class="overview" aria-label="MatchOverviewBarItem 24px">
+          <div class="overview-bm" style="top:18%"></div>
+          <div class="overview-hit" style="top:22%"></div>
+          <div class="overview-hit" style="top:46%"></div>
+          <div class="overview-bm" style="top:64%"></div>
+          <div class="overview-hit" style="top:78%"></div>
+        </div>
+      </div>
+      <div class="search-bar">
+        <input class="search-input" type="text" value="ERROR|FATAL|timeout" aria-label="Search query">
+        <button class="chip on" title="Regex">.*</button>
+        <button class="chip on" title="Case sensitive">Aa</button>
+        <button class="chip" title="Invert (NOT)">!</button>
+        <button class="chip" title="Combine OR">OR</button>
+        <button class="btn btn-primary">Search</button>
+      </div>
+      <div class="results-hdr">
+        <span>Search results — 14,208 matches (0 excluded)</span>
+        <div class="spacer"></div>
+        <button class="btn">Send to Scratchpad</button>
+        <button class="btn">Export matches</button>
+      </div>
+      <div class="results-pane" aria-label="Filtered Search Results LogViewportItem">
+        <div class="log-line"><span class="gutter">42,918,103</span><span class="lvl-err">2026-12-20T03:20:01.209Z <mark>ERROR</mark> [db]</span> query <mark>timeout</mark> after 5000ms shard=us-east-2a</div>
+        <div class="log-line"><span class="gutter">42,918,105</span><span class="lvl-err">2026-12-20T03:20:01.615Z <mark>FATAL</mark> [worker]</span> circuit breaker open for billing-rpc</div>
+      </div>
+    </div>
+  </div>
+  <footer class="statusbar">
+    <span class="badge">Vectorscan SIMD</span>
+    <span>42,918,106 lines · 4.00 GiB</span>
+    <span>Scan: 612 ms (6 threads)</span>
+    <div class="spacer"></div>
+    <span>Encoding: UTF-8 ▾</span>
+    <span>Ln 42,918,103, Col 1</span>
+  </footer>
+</body>
+</html>

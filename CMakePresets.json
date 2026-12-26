@@ -1,0 +1,164 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 25,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "QLOGG_BUILD_TESTS": "ON",
+        "QLOGG_ENABLE_VECTORSCAN": "ON",
+        "QLOGG_WARNINGS_AS_ERRORS": "ON"
+      }
+    },
+    {
+      "name": "dev-debug",
+      "displayName": "Development Debug",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "QLOGG_BUILD_BENCHMARKS": "ON",
+        "QLOGG_WARNINGS_AS_ERRORS": "OFF"
+      }
+    },
+    {
+      "name": "ci-release",
+      "displayName": "CI Release",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "QLOGG_BUILD_BENCHMARKS": "ON"
+      }
+    },
+    {
+      "name": "ci-asan-ubsan",
+      "displayName": "CI ASan + UBSan",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "QLOGG_ENABLE_ASAN_UBSAN": "ON",
+        "QLOGG_BUILD_BENCHMARKS": "OFF"
+      }
+    },
+    {
+      "name": "ci-tsan",
+      "displayName": "CI TSan",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "QLOGG_ENABLE_TSAN": "ON",
+        "QLOGG_BUILD_BENCHMARKS": "OFF"
+      }
+    },
+    {
+      "name": "ci-coverage",
+      "displayName": "CI Coverage",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_CXX_FLAGS": "--coverage -O0 -g",
+        "CMAKE_EXE_LINKER_FLAGS": "--coverage",
+        "QLOGG_BUILD_BENCHMARKS": "OFF"
+      }
+    },
+    {
+      "name": "bench-release",
+      "displayName": "Benchmark Release",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "QLOGG_BUILD_TESTS": "ON",
+        "QLOGG_BUILD_BENCHMARKS": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "dev-debug",
+      "configurePreset": "dev-debug"
+    },
+    {
+      "name": "ci-release",
+      "configurePreset": "ci-release"
+    },
+    {
+      "name": "ci-asan-ubsan",
+      "configurePreset": "ci-asan-ubsan"
+    },
+    {
+      "name": "ci-tsan",
+      "configurePreset": "ci-tsan"
+    },
+    {
+      "name": "ci-coverage",
+      "configurePreset": "ci-coverage"
+    },
+    {
+      "name": "bench-release",
+      "configurePreset": "bench-release"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "dev-debug",
+      "configurePreset": "dev-debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "ci-release",
+      "configurePreset": "ci-release",
+      "environment": {
+        "QT_QPA_PLATFORM": "offscreen"
+      },
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "ci-asan-ubsan",
+      "configurePreset": "ci-asan-ubsan",
+      "environment": {
+        "QT_QPA_PLATFORM": "offscreen"
+      },
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "ci-tsan",
+      "configurePreset": "ci-tsan",
+      "environment": {
+        "QT_QPA_PLATFORM": "offscreen"
+      },
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "ci-coverage",
+      "configurePreset": "ci-coverage",
+      "environment": {
+        "QT_QPA_PLATFORM": "offscreen"
+      },
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "bench-release",
+      "configurePreset": "bench-release",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+LicenseRef-Qt-Commercial — Reference Notice
+============================================
+
+This file is a REUSE license reference for the SPDX identifier
+`LicenseRef-Qt-Commercial`, used solely in the dual-license expression:
+
+    LicenseRef-Qt-Commercial OR BSD-3-Clause
+
+appearing in the vendored Qt agent skill files under `.agents/skills/**`
+(sourced from `https://github.com/TheQtCompanyRnD/agent-skills`, pinned in
+`skills-lock.json`).
+
+1. QLogg itself is NOT licensed under `LicenseRef-Qt-Commercial`. QLogg is
+   licensed under the Apache License, Version 2.0 (`LICENSE` /
+   `LICENSES/Apache-2.0.txt`).
+2. For `.agents/skills/**`, QLogg relies on the `BSD-3-Clause` option of the
+   upstream dual license. The full text of `BSD-3-Clause` is provided in
+   `LICENSES/BSD-3-Clause.txt` and within the individual skill directories
+   under `.agents/skills/*/LICENSE.txt`.
+3. Commercial license terms for `LicenseRef-Qt-Commercial` are governed by The
+   Qt Company Ltd. and are available at:
+   https://www.qt.io/terms-conditions/

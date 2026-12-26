@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: 2026 Keshav Jat
+# SPDX-License-Identifier: Apache-2.0
+
+# Targeted suppressions for C-API interop boundaries (pread(), CRoaring, libpcre2-8,
+# Vectorscan, libarchive, uchardet) belong inline with `// NOLINT(<check>): <reason>`
+# rather than disabling checks globally. Keep Qt 6.8 headers and system headers clean.
+Checks: >-
+  bugprone-*,
+  concurrency-*,
+  cppcoreguidelines-*,
+  modernize-*,
+  performance-*,
+  readability-*,
+  -cppcoreguidelines-avoid-magic-numbers,
+  -readability-magic-numbers,
+  -cppcoreguidelines-pro-bounds-pointer-arithmetic,
+  -cppcoreguidelines-pro-type-reinterpret-cast,
+  -cppcoreguidelines-pro-type-vararg,
+  -cppcoreguidelines-owning-memory,
+  -modernize-use-trailing-return-type,
+  -readability-identifier-length
+
+WarningsAsErrors: >-
+  bugprone-dangling-handle,
+  bugprone-use-after-move,
+  bugprone-narrowing-conversions,
+  cppcoreguidelines-narrowing-conversions,
+  bugprone-unused-return-value,
+  clang-analyzer-cplusplus.NewDeleteLeaks
+
+HeaderFilterRegex: '^.*/src/.*'
+SystemHeaders: false
+FormatStyle: file
+
+CheckOptions:
+  - key: readability-function-cognitive-complexity.Threshold
+    value: '35'
+  - key: modernize-loop-convert.MinConfidence
+    value: reasonable
+  - key: bugprone-narrowing-conversions.WarnOnFloatingPointToIntegralConversion
+    value: 'true'
+  - key: bugprone-narrowing-conversions.WarnOnIntegerToFloatConversion
+    value: 'true'
+  - key: bugprone-narrowing-conversions.IgnoreConversionFromMacroDefinitions
+    value: 'true'

@@ -1,0 +1,113 @@
+<!-- SPDX-FileCopyrightText: 2026 Keshav Jat -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>QLogg — Screen 2: Highlighters Configuration</title>
+  <style>
+    :root {
+      --surface: #F8F9FF; --surface-low: #F0F3FA; --surface-base: #E9EEF7;
+      --surface-high: #E1E8F2; --surface-highest: #D8E1ED;
+      --primary: #93000B; --on-primary: #FFFFFF;
+      --secondary: #006399; --on-secondary: #FFFFFF;
+      --text-primary: #111827; --text-secondary: #4B5563; --outline: #CBD5E1;
+      --err: #B91C1C; --warn: #B45309; --info: #0369A1; --dbg: #6B7280;
+      --live-bg: #15803D; --live-fg: #FFFFFF;
+      --font-display: "Space Grotesk", sans-serif;
+      --font-ui: "Inter", system-ui, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, monospace;
+    }
+    html.dark {
+      --surface: #031427; --surface-low: #081C33; --surface-base: #0D233D;
+      --surface-high: #142B47; --surface-highest: #1C3554;
+      --primary: #FFB4AB; --on-primary: #690005;
+      --secondary: #94CCFF; --on-secondary: #003353;
+      --text-primary: #E5E7EB; --text-secondary: #9CA3AF; --outline: #243B55;
+      --err: #FCA5A5; --warn: #FCD34D; --info: #7DD3FC; --dbg: #94A3B8;
+      --live-bg: #4ADE80; --live-fg: #052E16;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: var(--font-ui); font-size: 13px; background: var(--surface); color: var(--text-primary); height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+    .shell { display: flex; flex: 1; min-height: 0; }
+    .rail { width: 64px; flex: 0 0 64px; background: var(--surface-low); border-right: 1px solid var(--outline); display: flex; flex-direction: column; align-items: center; padding: 12px 0; gap: 8px; }
+    .rail a, .rail button { width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center; text-decoration: none; font-size: 10px; font-weight: 500; color: var(--text-secondary); border: none; background: transparent; cursor: pointer; }
+    .rail a.active { background: var(--surface-highest); color: var(--primary); font-weight: 600; }
+    .live-badge { font-size: 9px; font-weight: 700; padding: 2px 6px; border-radius: 9999px; background: var(--live-bg); color: var(--live-fg); margin-bottom: 4px; }
+    .spacer { flex: 1; }
+    .sidebar { width: 280px; flex: 0 0 280px; background: var(--surface-low); border-right: 1px solid var(--outline); display: flex; flex-direction: column; padding: 16px; gap: 12px; }
+    .sidebar h2 { font-family: var(--font-display); font-size: 18px; line-height: 24px; }
+    .set-item { padding: 10px 12px; border-radius: 12px; border: 1px solid transparent; cursor: pointer; }
+    .set-item.active { background: var(--surface-highest); border-color: var(--outline); font-weight: 600; }
+    .content { flex: 1; display: flex; flex-direction: column; padding: 20px; gap: 16px; overflow: auto; }
+    .hdr { display: flex; align-items: center; gap: 8px; }
+    .hdr h1 { font-family: var(--font-display); font-size: 24px; line-height: 32px; }
+    .btn { padding: 6px 12px; border-radius: 6px; border: 1px solid var(--outline); background: var(--surface); color: var(--text-primary); font-size: 12px; font-weight: 500; cursor: pointer; }
+    .btn-primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+    table { width: 100%; border-collapse: collapse; background: var(--surface-low); border: 1px solid var(--outline); border-radius: 12px; overflow: hidden; }
+    th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--outline); font-size: 12px; }
+    th { background: var(--surface-base); font-weight: 600; color: var(--text-secondary); }
+    .mono { font-family: var(--font-mono); }
+    .swatch { display: inline-block; width: 14px; height: 14px; border-radius: 4px; border: 1px solid var(--outline); vertical-align: middle; margin-right: 6px; }
+    .preview { background: var(--surface-low); border: 1px solid var(--outline); border-radius: 12px; padding: 12px; font-family: var(--font-mono); font-size: 13px; line-height: 20px; }
+    .preview h3 { font-family: var(--font-ui); font-size: 12px; color: var(--text-secondary); margin-bottom: 8px; }
+    .statusbar { height: 28px; flex: 0 0 28px; background: var(--surface-high); border-top: 1px solid var(--outline); display: flex; align-items: center; padding: 0 12px; gap: 16px; font-size: 12px; color: var(--text-secondary); }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <nav class="rail" aria-label="Primary Navigation">
+      <div class="live-badge">LIVE</div>
+      <a href="MainLogViewer.html">Logs</a>
+      <a class="active" href="HighlightersConfig.html">Rules</a>
+      <a href="ScratchpadDecoder.html">Decode</a>
+      <a href="PredefinedFilters.html">Filters</a>
+      <div class="spacer"></div>
+      <a href="PreferencesSettings.html">Prefs</a>
+      <button onclick="document.documentElement.classList.toggle('dark')">Theme</button>
+    </nav>
+    <aside class="sidebar">
+      <h2>Rule Sets</h2>
+      <div style="font-size:12px;color:var(--text-secondary)">Max 16 sets · 16 rules/set · 512 B/pattern</div>
+      <div class="set-item active">Default SRE (4 / 16 rules)</div>
+      <div class="set-item">Kubernetes Audit (6 / 16 rules)</div>
+      <div class="set-item">Nginx Access Logs (3 / 16 rules)</div>
+      <div class="spacer"></div>
+      <button class="btn btn-primary">+ New Rule Set</button>
+      <button class="btn">Import JSON (&le; 1 MiB)</button>
+      <button class="btn">Export JSON</button>
+    </aside>
+    <main class="content">
+      <div class="hdr">
+        <h1>Default SRE</h1>
+        <div class="spacer"></div>
+        <button class="btn">+ Add Rule</button>
+        <button class="btn btn-primary">Save &amp; Apply</button>
+      </div>
+      <table>
+        <thead>
+          <tr><th>Order</th><th>Enabled</th><th>Scope</th><th>Pattern (libpcre2-8 / literal)</th><th>Fg / Bg</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>1</td><td>☑</td><td>WholeLine</td><td class="mono">\b(ERROR|FATAL)\b</td><td class="mono"><span class="swatch" style="background:#B91C1C"></span>#B91C1C / <span class="swatch" style="background:#FEE2E2"></span>#FEE2E2</td></tr>
+          <tr><td>2</td><td>☑</td><td>WholeLine</td><td class="mono">\bWARN\b</td><td class="mono"><span class="swatch" style="background:#B45309"></span>#B45309 / <span class="swatch" style="background:#FEF3C7"></span>#FEF3C7</td></tr>
+          <tr><td>3</td><td>☑</td><td>MatchSpan</td><td class="mono">request_id=[0-9a-f-]+</td><td class="mono"><span class="swatch" style="background:#0369A1"></span>#0369A1 / transparent</td></tr>
+          <tr><td>4</td><td>☑</td><td>MatchSpan</td><td class="mono">latency_ms=[0-9]{4,}</td><td class="mono"><span class="swatch" style="background:#93000B"></span>#93000B / <span class="swatch" style="background:#FEF08A"></span>#FEF08A</td></tr>
+        </tbody>
+      </table>
+      <section class="preview">
+        <h3>Live 4-Line Preview (Stage 2 interactive PCRE2 limits: match=10000, depth=500, heap=4 MiB)</h3>
+        <div style="background:#FEE2E2;color:#B91C1C;padding:0 6px">2026-12-20T03:20:01Z ERROR [db] request_id=9c1a-41 timeout latency_ms=5012</div>
+        <div style="background:#FEF3C7;color:#B45309;padding:0 6px">2026-12-20T03:20:02Z WARN  [pool] connection usage 92/100</div>
+        <div style="padding:0 6px">2026-12-20T03:20:03Z INFO  [api] <span style="color:#0369A1">request_id=9c1a-42</span> status=200 latency_ms=14</div>
+        <div style="color:var(--dbg);padding:0 6px">2026-12-20T03:20:04Z DEBUG [gc] pause=2.1ms</div>
+      </section>
+    </main>
+  </div>
+  <footer class="statusbar">
+    <span>HighlighterEngine: 4 valid rules</span>
+    <div class="spacer"></div>
+    <span>Config: config.json (schemaVersion: 1)</span>
+  </footer>
+</body>
+</html>
