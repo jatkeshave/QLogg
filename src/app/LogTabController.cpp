@@ -6,6 +6,7 @@
 #include "LoggingCategories.h"
 #include "QtTextDecoder.h"
 
+#include "qlogg/core/ArchiveExtractor.h"
 #include "qlogg/core/EncodingDetector.h"
 #include "qlogg/core/PreadByteSource.h"
 #include "qlogg/core/StdinSpooler.h"
@@ -98,7 +99,193 @@ void LogTabController::openFile(const QString& path) {
         m_displayName = m_filePath;
     }
 
+    if (qlogg::core::ArchiveExtractor::isSupportedArchivePath(
+            std::filesystem::path(path.toStdString()))) {
+        openArchive(path);
+        return;
+    }
+
     attachSourceAndWatch(path, false);
+}
+
+void LogTabController::openArchive(const QString& path) {
+    m_isArchive = true;
+    m_isExtracting = true;
+    emit fileInfoChanged();
+    emit statusChanged();
+    setBanner(QStringLiteral("info"), tr("Extracting %1…").arg(m_displayName), {}, true);
+
+    std::stop_source spoolStop;
+    {
+        std::lock_guard<std::mutex> lock(m_res->stopMutex);
+        m_res->spoolStop = spoolStop;
+    }
+
+    qlogg::core::StagingOptions opts;
+    opts.cacheQuotaBytes = m_stagingQuotaBytes;
+
+    QPointer<LogTabController> guard(this);
+    auto res = m_res;
+    const std::filesystem::path archivePath(path.toStdString());
+    std::thread([guard, res, archivePath, opts, stopToken = spoolStop.get_token()]() {
+        auto result = qlogg::core::ArchiveExtractor::extract(
+            archivePath, opts,
+            [guard](std::uint64_t bytesWritten, bool /*isComplete*/) {
+                if (!guard) {
+                    return;
+                }
+                QMetaObject::invokeMethod(
+                    guard,
+                    [guard, bytesWritten]() {
+                        if (!guard) {
+                            return;
+                        }
+                        if (guard->m_res && guard->m_res->byteSource) {
+                            static_cast<void>(guard->m_res->byteSource->refreshSize());
+                        }
+                        guard->m_fileSizeBytes = static_cast<qint64>(bytesWritten);
+                        guard->m_fileSizeText = formatFileSize(bytesWritten);
+                        emit guard->fileInfoChanged();
+                    },
+                    Qt::QueuedConnection);
+            },
+            stopToken,
+            [guard](const std::filesystem::path& contentPath) {
+                if (!guard) {
+                    return;
+                }
+                const QString qPath = QString::fromStdString(contentPath.string());
+                const QString qDir = QString::fromStdString(contentPath.parent_path().string());
+                QMetaObject::invokeMethod(
+                    guard,
+                    [guard, qPath, qDir]() {
+                        if (guard && guard->m_res && !guard->m_res->closed.load() &&
+                            !guard->m_res->byteSource) {
+                            guard->m_stagedDirPath = qDir;
+                            guard->attachSourceAndWatch(qPath, true);
+                        }
+                    },
+                    Qt::QueuedConnection);
+            });
+
+        if (!guard || res->closed.load()) {
+            return;
+        }
+        if (!qlogg::core::isOk(result)) {
+            const auto& err = qlogg::core::getError(result);
+            const bool cancelled = err.code == qlogg::core::ErrorCode::Cancelled;
+            const QString msg = QString::fromStdString(err.message);
+            QMetaObject::invokeMethod(
+                guard,
+                [guard, msg, cancelled]() {
+                    if (!guard) {
+                        return;
+                    }
+                    guard->m_isExtracting = false;
+                    emit guard->statusChanged();
+                    if (!cancelled) {
+                        guard->setBanner(QStringLiteral("error"),
+                                         tr("Archive extraction failed: %1").arg(msg), {}, true);
+                    }
+                },
+                Qt::QueuedConnection);
+            return;
+        }
+
+        auto handle = std::move(std::get<qlogg::core::StagedHandle>(result));
+        const bool truncated = handle.truncated;
+        QStringList warnings;
+        for (const std::string& w : handle.warnings) {
+            warnings.append(QString::fromStdString(w));
+        }
+        const QString contentPath = QString::fromStdString(handle.contentPath.string());
+        const QString dirPath = QString::fromStdString(handle.dirPath.string());
+        {
+            std::lock_guard<std::mutex> lock(res->stopMutex);
+            if (res->closed.load(std::memory_order_acquire)) {
+                return;
+            }
+            // Hold the staging lock fd until the tab closes (Resources teardown).
+            res->stagedHandle = std::move(handle);
+        }
+
+        QMetaObject::invokeMethod(
+            guard,
+            [guard, truncated, warnings, contentPath, dirPath]() {
+                if (!guard || !guard->m_res) {
+                    return;
+                }
+                guard->m_isExtracting = false;
+                guard->m_stagedDirPath = dirPath;
+                if (!guard->m_res->byteSource && !contentPath.isEmpty()) {
+                    guard->attachSourceAndWatch(contentPath, true);
+                } else if (guard->m_res->byteSource) {
+                    static_cast<void>(guard->m_res->byteSource->refreshSize());
+                    guard->m_fileSizeBytes = static_cast<qint64>(guard->m_res->byteSource->size());
+                    guard->m_fileSizeText =
+                        formatFileSize(static_cast<std::uint64_t>(guard->m_fileSizeBytes));
+                    guard->detectEncodingAndLineEnding();
+                    guard->startIndexing(true, false);
+                }
+                guard->applyStagedResultBanner(truncated, warnings);
+                emit guard->fileInfoChanged();
+                emit guard->statusChanged();
+            },
+            Qt::QueuedConnection);
+    }).detach();
+}
+
+void LogTabController::applyStagedResultBanner(bool truncated, const QStringList& warnings) {
+    if (truncated) {
+        const QString detail = warnings.isEmpty()
+                                   ? tr("Extraction stopped early; showing complete lines only.")
+                                   : warnings.join(QLatin1Char(' '));
+        setBanner(QStringLiteral("warn"), detail, {}, false);
+    } else if (!warnings.isEmpty()) {
+        // Multi-entry bundle (first regular file shown) and 200:1 ratio notices.
+        setBanner(QStringLiteral("info"), warnings.join(QLatin1Char(' ')), {}, true);
+    } else if (m_bannerMessage == tr("Extracting %1…").arg(m_displayName)) {
+        dismissBanner();
+    }
+}
+
+void LogTabController::openStagedHandle(qlogg::core::StagedHandle handle,
+                                        const QString& displayName) {
+    if (!m_res || !m_cache) {
+        return;
+    }
+    m_isStdin = false;
+    const QString contentPath = QString::fromStdString(handle.contentPath.string());
+    m_filePath = contentPath;
+    m_canonicalPath = QFileInfo(contentPath).absoluteFilePath();
+    m_displayName = displayName.isEmpty() ? QFileInfo(contentPath).fileName() : displayName;
+    m_stagedDirPath = QString::fromStdString(handle.dirPath.string());
+    const bool truncated = handle.truncated;
+    QStringList warnings;
+    for (const std::string& w : handle.warnings) {
+        warnings.append(QString::fromStdString(w));
+    }
+    {
+        std::lock_guard<std::mutex> lock(m_res->stopMutex);
+        m_res->stagedHandle = std::move(handle);
+    }
+    attachSourceAndWatch(contentPath, true);
+    if (truncated || !warnings.isEmpty()) {
+        applyStagedResultBanner(truncated, warnings);
+    }
+}
+
+void LogTabController::setStagingQuotaBytes(std::uint64_t bytes) {
+    m_stagingQuotaBytes = bytes;
+}
+
+void LogTabController::setHighlighterEngine(
+    std::shared_ptr<const qlogg::core::HighlighterEngine> engine) {
+    if (m_highlighter == engine) {
+        return;
+    }
+    m_highlighter = std::move(engine);
+    emit highlighterChanged();
 }
 
 void LogTabController::openFileWithSession(const QString& path, const QString& encodingName,
@@ -297,6 +484,9 @@ void LogTabController::openStdin(int stdinFd) {
                     [guard, bytesWritten, isComplete]() {
                         if (!guard) {
                             return;
+                        }
+                        if (guard->m_res && guard->m_res->byteSource) {
+                            static_cast<void>(guard->m_res->byteSource->refreshSize());
                         }
                         guard->m_fileSizeBytes = static_cast<qint64>(bytesWritten);
                         guard->m_fileSizeText = formatFileSize(bytesWritten);
