@@ -1,0 +1,14 @@
+// SPDX-FileCopyrightText: 2026 Keshav Jat
+// SPDX-License-Identifier: Apache-2.0
+
+#pragma once
+
+#include <QLoggingCategory>
+
+Q_DECLARE_LOGGING_CATEGORY(lcIo)
+Q_DECLARE_LOGGING_CATEGORY(lcIndex)
+Q_DECLARE_LOGGING_CATEGORY(lcSearch)
+Q_DECLARE_LOGGING_CATEGORY(lcWatch)
+Q_DECLARE_LOGGING_CATEGORY(lcEncoding)
+Q_DECLARE_LOGGING_CATEGORY(lcArchive)
+Q_DECLARE_LOGGING_CATEGORY(lcUi)
