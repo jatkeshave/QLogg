@@ -311,8 +311,48 @@ jobs:
           flatpak-builder --user --repo=repo --force-clean build-flatpak \
             packaging/flatpak/io.github.jatkeshave.QLogg.yml
 
+          lint_json="$RUNNER_TEMP/flatpak-repo-lint.json"
+          lint_rc=0
           flatpak run --user --filesystem="$PWD:ro" --command=flatpak-builder-lint \
-            org.flatpak.Builder repo "$PWD/repo"
+            org.flatpak.Builder repo "$PWD/repo" > "${lint_json}" || lint_rc=$?
+          cat "${lint_json}"
+
+          python3 - "${lint_json}" "${lint_rc}" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          report_path = Path(sys.argv[1])
+          lint_rc = int(sys.argv[2])
+          allowed_errors = {
+              "metainfo-missing-screenshots",
+              "appstream-screenshots-not-mirrored-in-ostree",
+          }
+
+          try:
+              data = json.loads(report_path.read_text(encoding="utf-8"))
+          except (OSError, json.JSONDecodeError) as exc:
+              sys.exit(f"ERROR: flatpak-builder-lint repo did not produce valid JSON (exit {lint_rc}): {exc}")
+
+          if not isinstance(data, dict):
+              sys.exit(f"ERROR: Expected JSON object from flatpak-builder-lint repo (exit {lint_rc}).")
+
+          errors = data.get("errors", [])
+          if not isinstance(errors, list):
+              sys.exit(f"ERROR: Expected 'errors' list in flatpak-builder-lint repo JSON (exit {lint_rc}).")
+
+          unexpected = [err for err in errors if err not in allowed_errors]
+          if unexpected:
+              sys.exit(f"ERROR: Unexpected flatpak-builder-lint repo error(s): {unexpected}")
+
+          if lint_rc != 0 and not errors:
+              sys.exit(f"ERROR: flatpak-builder-lint repo exited {lint_rc} without listing errors.")
+
+          if errors:
+              print(f"OK: Ignoring pre-Flathub (v0.2.0) screenshot lint error(s): {errors}")
+          else:
+              print("OK: flatpak-builder-lint repo reported no errors.")
+          PY
 
           flatpak build-bundle repo \
             "dist/QLogg-${QLOGG_VERSION}-${TARGET_ARCH}.flatpak" \
