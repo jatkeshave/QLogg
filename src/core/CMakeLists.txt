@@ -3,6 +3,9 @@
 
 add_library(qlogg_core STATIC
     ChunkCacheCoordinator.cpp
+    FileWatchService.cpp
+    LineIndexer.cpp
+    LineMarks.cpp
     PreadByteSource.cpp
     StagingDir.cpp
     StdinSpooler.cpp
