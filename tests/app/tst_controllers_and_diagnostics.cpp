@@ -6,6 +6,7 @@
 #include "DiagnosticsReporter.h"
 #include "LogTabController.h"
 #include "PreferencesController.h"
+#include "SearchController.h"
 
 #include "qlogg/core/ChunkCacheCoordinator.h"
 #include "qlogg/core/Pcre2SearchBackend.h"
@@ -16,6 +17,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -24,6 +26,7 @@
 
 #include <functional>
 #include <limits>
+#include <unistd.h>
 
 using qlogg::app::AppConfig;
 using qlogg::app::ApplicationController;
@@ -31,6 +34,7 @@ using qlogg::app::ConfigStore;
 using qlogg::app::DiagnosticsReporter;
 using qlogg::app::LogTabController;
 using qlogg::app::PreferencesController;
+using qlogg::app::SearchController;
 using qlogg::app::SearchEngineProbeResult;
 
 namespace {
@@ -62,7 +66,58 @@ struct ScopedForceJitFailure {
 class ControllersAndDiagnosticsTest : public QObject {
     Q_OBJECT
 
+private:
+    QTemporaryDir m_xdgRoot;
+    QByteArray m_prevConfigHome;
+    QByteArray m_prevCacheHome;
+    QByteArray m_prevStateHome;
+    QByteArray m_prevDataHome;
+    bool m_hadConfigHome = false;
+    bool m_hadCacheHome = false;
+    bool m_hadStateHome = false;
+    bool m_hadDataHome = false;
+
 private slots:
+    void initTestCase() {
+        QVERIFY(m_xdgRoot.isValid());
+        const QString cfgDir = m_xdgRoot.filePath(QStringLiteral("config"));
+        const QString cacheDir = m_xdgRoot.filePath(QStringLiteral("cache"));
+        const QString stateDir = m_xdgRoot.filePath(QStringLiteral("state"));
+        const QString dataDir = m_xdgRoot.filePath(QStringLiteral("data"));
+        QVERIFY(QDir().mkpath(cfgDir));
+        QVERIFY(QDir().mkpath(cacheDir));
+        QVERIFY(QDir().mkpath(stateDir));
+        QVERIFY(QDir().mkpath(dataDir));
+
+        m_hadConfigHome = qEnvironmentVariableIsSet("XDG_CONFIG_HOME");
+        m_hadCacheHome = qEnvironmentVariableIsSet("XDG_CACHE_HOME");
+        m_hadStateHome = qEnvironmentVariableIsSet("XDG_STATE_HOME");
+        m_hadDataHome = qEnvironmentVariableIsSet("XDG_DATA_HOME");
+        m_prevConfigHome = qgetenv("XDG_CONFIG_HOME");
+        m_prevCacheHome = qgetenv("XDG_CACHE_HOME");
+        m_prevStateHome = qgetenv("XDG_STATE_HOME");
+        m_prevDataHome = qgetenv("XDG_DATA_HOME");
+
+        qputenv("XDG_CONFIG_HOME", cfgDir.toUtf8());
+        qputenv("XDG_CACHE_HOME", cacheDir.toUtf8());
+        qputenv("XDG_STATE_HOME", stateDir.toUtf8());
+        qputenv("XDG_DATA_HOME", dataDir.toUtf8());
+    }
+
+    void cleanupTestCase() {
+        auto restoreEnv = [](const char* name, bool had, const QByteArray& prev) {
+            if (had) {
+                qputenv(name, prev);
+            } else {
+                qunsetenv(name);
+            }
+        };
+        restoreEnv("XDG_CONFIG_HOME", m_hadConfigHome, m_prevConfigHome);
+        restoreEnv("XDG_CACHE_HOME", m_hadCacheHome, m_prevCacheHome);
+        restoreEnv("XDG_STATE_HOME", m_hadStateHome, m_prevStateHome);
+        restoreEnv("XDG_DATA_HOME", m_hadDataHome, m_prevDataHome);
+    }
+
     void diagnosticsReporterFormatRefreshAndClipboard() {
         QTemporaryDir root;
         QVERIFY(root.isValid());
@@ -122,6 +177,54 @@ private slots:
             QVERIFY(!probed.pcre2JitAvailable);
             QVERIFY(probed.pcre2JitStatus.contains(QStringLiteral("Interpreter")));
             QVERIFY(!probed.pcre2Version.isEmpty());
+        }
+
+        // Verify /proc/cpuinfo SIMD detection on Linux does not return "unknown".
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__))
+        const QString simd = DiagnosticsReporter::detectCpuSimdCapabilities();
+        QVERIFY(!simd.isEmpty());
+        QVERIFY2(simd != QLatin1String("unknown"), qPrintable(simd));
+#endif
+
+        // Default-constructed reporter (null cache / null config) + setter / singleton coverage.
+        {
+            DiagnosticsReporter standalone;
+            DiagnosticsReporter::setInstance(&standalone);
+            QCOMPARE(DiagnosticsReporter::instance(), &standalone);
+            QCOMPARE(DiagnosticsReporter::create(nullptr, nullptr), &standalone);
+
+            const QString standaloneReport = standalone.formatPlainText();
+            QVERIFY(standaloneReport.contains(QStringLiteral("ChunkCache Stats: unavailable")));
+
+            standalone.setChunkCache(&cache);
+            standalone.setConfigStore(&store);
+            standalone.setSearchProbe([]() {
+                SearchEngineProbeResult r;
+                r.vectorscanCompiled = false;
+                r.vectorscanPlatformSupported = false;
+                r.pcre2Version = QStringLiteral("10.44");
+                r.pcre2JitAvailable = false;
+                r.pcre2JitStatus = QStringLiteral("Interpreter");
+                return r;
+            });
+            standalone.setPortalStateProbe([]() { return false; });
+            standalone.refresh();
+            QVERIFY(standalone.summaryText().contains(QStringLiteral("Vectorscan unavailable")));
+            QVERIFY(standalone.summaryText().contains(QStringLiteral("PCRE2-Interp")));
+
+            standalone.setSearchProbe([]() {
+                SearchEngineProbeResult r;
+                r.vectorscanCompiled = true;
+                r.vectorscanPlatformSupported = false;
+                r.vectorscanVersion = QStringLiteral("5.4.11");
+                r.pcre2Version = QStringLiteral("10.44");
+                r.pcre2JitAvailable = true;
+                r.pcre2JitStatus = QStringLiteral("JIT OK");
+                return r;
+            });
+            standalone.refresh();
+            QVERIFY(standalone.summaryText().contains(QStringLiteral("CPU unsupported")));
+            DiagnosticsReporter::setInstance(nullptr);
         }
     }
 
@@ -370,6 +473,351 @@ private slots:
         tab.shutdownDetached();
         tab.shutdownDetached();
         QVERIFY(teardownTimer.elapsed() < 500);
+    }
+
+    void searchControllerPropertiesCombineOrBadgesAndNavigation() {
+        using qlogg::core::FallbackReason;
+        using qlogg::core::SearchEngineKind;
+
+        // 1. Detached controller: setters, no-ops, null-owner guards, buildQuery, static helpers.
+        SearchController sc;
+        QSignalSpy patSpy(&sc, &SearchController::patternChanged);
+        QSignalSpy reSpy(&sc, &SearchController::isRegexChanged);
+        QSignalSpy csSpy(&sc, &SearchController::caseSensitiveChanged);
+        QSignalSpy invSpy(&sc, &SearchController::invertMatchChanged);
+        QSignalSpy errSpy(&sc, &SearchController::errorMessageChanged);
+        QSignalSpy searchSpy(&sc, &SearchController::searchingChanged);
+        QSignalSpy engSpy(&sc, &SearchController::engineStateChanged);
+
+        sc.setPattern(QStringLiteral("foo"));
+        sc.setPattern(QStringLiteral("foo"));
+        QCOMPARE(patSpy.count(), 1);
+        sc.setIsRegex(false);
+        sc.setIsRegex(false);
+        QCOMPARE(reSpy.count(), 1);
+        sc.setCaseSensitive(false);
+        sc.setCaseSensitive(false);
+        QCOMPARE(csSpy.count(), 1);
+        sc.setInvertMatch(true);
+        sc.setInvertMatch(true);
+        QCOMPARE(invSpy.count(), 1);
+        sc.setSearching(true);
+        sc.setSearching(true);
+        QCOMPARE(searchSpy.count(), 1);
+        sc.setErrorMessage(QStringLiteral("err"));
+        sc.setErrorMessage(QStringLiteral("err"));
+        QCOMPARE(errSpy.count(), 1);
+
+        // Null-owner calls must be safe no-ops.
+        sc.runSearch();
+        sc.cancelSearch();
+        sc.nextMatch();
+        sc.prevMatch();
+        sc.exportMatches(QUrl::fromLocalFile(QStringLiteral("/tmp/unused.log")));
+
+        const auto query = sc.buildQuery(false);
+        QCOMPARE(query.pattern, std::string("foo"));
+        QVERIFY(!query.isRegex);
+        QVERIFY(!query.caseSensitive);
+        QVERIFY(query.invertMatch);
+        QVERIFY(!query.preferVectorscan);
+
+        // All engine badge formatting branches.
+        QCOMPARE(SearchController::formatEngineBadge(SearchEngineKind::VectorscanSimd,
+                                                     FallbackReason::None),
+                 QStringLiteral("Vectorscan SIMD"));
+        QCOMPARE(SearchController::formatEngineBadge(SearchEngineKind::Pcre2Interpreter,
+                                                     FallbackReason::JitBlockedByPolicy),
+                 QStringLiteral("PCRE2-Interp (JIT blocked)"));
+        QCOMPARE(SearchController::formatEngineBadge(SearchEngineKind::Pcre2Jit,
+                                                     FallbackReason::DisabledByUser),
+                 QStringLiteral("PCRE2-JIT (SIMD disabled)"));
+        QCOMPARE(SearchController::formatEngineBadge(SearchEngineKind::Pcre2Jit,
+                                                     FallbackReason::UnsupportedVectorscanSyntax),
+                 QStringLiteral("PCRE2-JIT (syntax fallback)"));
+        QCOMPARE(SearchController::formatEngineBadge(SearchEngineKind::Pcre2Jit,
+                                                     FallbackReason::JitBlockedByPolicy),
+                 QStringLiteral("PCRE2-Interp (JIT blocked)"));
+        QCOMPARE(
+            SearchController::formatEngineBadge(SearchEngineKind::Pcre2Jit, FallbackReason::None),
+            QStringLiteral("PCRE2-JIT"));
+
+        sc.updateEngineState(SearchEngineKind::VectorscanSimd, FallbackReason::None);
+        sc.updateEngineState(SearchEngineKind::VectorscanSimd, FallbackReason::None);
+        QCOMPARE(engSpy.count(), 1);
+        QVERIFY(!sc.isFallbackActive());
+        QCOMPARE(sc.engineBadgeText(), QStringLiteral("Vectorscan SIMD"));
+
+        sc.updateEngineState(SearchEngineKind::Pcre2Jit, FallbackReason::DisabledByUser);
+        QVERIFY(sc.isFallbackActive());
+        QCOMPARE(engSpy.count(), 2);
+
+        // Static regex safety analyzers.
+        QCOMPARE(SearchController::escapeRegexLiteral(QStringLiteral("a.b+c?")),
+                 QStringLiteral(R"(a\.b\+c\?)"));
+        QVERIFY(SearchController::containsNumberedBackref(QStringLiteral(R"((a)\1)")));
+        QVERIFY(!SearchController::containsNumberedBackref(QStringLiteral(R"([\1])")));
+        QVERIFY(!SearchController::containsNumberedBackref(QStringLiteral(R"(\Q\1\E)")));
+        QVERIFY(!SearchController::containsNumberedBackref(QStringLiteral(R"(abc\)")));
+        QVERIFY(!SearchController::containsNumberedBackref(QStringLiteral(R"(\Q\1)")));
+        QVERIFY(!SearchController::containsNumberedBackref(QStringLiteral(R"([^\]\1])")));
+        QVERIFY(SearchController::endsWithExtendedHashComment(QStringLiteral("(?x)foo # tail")));
+        QVERIFY(
+            !SearchController::endsWithExtendedHashComment(QStringLiteral("(?x)foo # line\nbar")));
+        QVERIFY(!SearchController::endsWithExtendedHashComment(QStringLiteral("(?x)[#]bar")));
+        QVERIFY(!SearchController::endsWithExtendedHashComment(QStringLiteral(R"((?x)\#bar)")));
+        QVERIFY(!SearchController::endsWithExtendedHashComment(QStringLiteral("foo # not-ext")));
+
+        // combineOrWith() across empty, literal, regex, backref, and (?x) comment cases.
+        sc.setPattern(QString());
+        QVERIFY(!sc.combineOrWith(QString(), false));
+        QVERIFY(!sc.errorMessage().isEmpty());
+        QVERIFY(sc.combineOrWith(QStringLiteral("a.b"), false));
+        QCOMPARE(sc.pattern(), QStringLiteral("a.b"));
+        QVERIFY(!sc.isRegex());
+        QVERIFY(sc.combineOrWith(QStringLiteral("c+d"), false));
+        QCOMPARE(sc.pattern(), QStringLiteral(R"((?:a\.b)|(?:c\+d))"));
+        QVERIFY(sc.isRegex());
+        QVERIFY(!sc.combineOrWith(QStringLiteral(R"((x)\1)"), true));
+        QVERIFY(sc.errorMessage().contains(QStringLiteral("backref")));
+        QVERIFY(!sc.combineOrWith(QStringLiteral("(?x)abc # comment"), true));
+        QVERIFY(sc.errorMessage().contains(QStringLiteral("(?x)")));
+
+        // 2. Attached SearchController: search, invalid regex error, wrap-around next/prev,
+        //    empty search clear, cancelSearch, exportMatches.
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString logPath = dir.filePath(QStringLiteral("search.log"));
+        {
+            QFile f(logPath);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("INFO 0\nERROR 1\nINFO 2\nERROR 3\nINFO 4\n");
+            f.close();
+        }
+
+        qlogg::core::ChunkCacheCoordinator cache;
+        LogTabController tab(1, cache, 2);
+        tab.openFile(logPath);
+        QVERIFY(waitUntil([&tab]() { return !tab.isIndexing() && tab.totalLines() == 5; }));
+
+        SearchController* tabSearch = tab.search();
+        QVERIFY(tabSearch != nullptr);
+        tabSearch->exportMatches(QUrl()); // empty URL sets error
+        QVERIFY(!tabSearch->errorMessage().isEmpty());
+
+        // Invalid regex reports error cleanly.
+        tabSearch->setPattern(QStringLiteral("[unclosed"));
+        tabSearch->setIsRegex(true);
+        tabSearch->runSearch();
+        QVERIFY(waitUntil([tabSearch]() { return !tabSearch->isSearching(); }));
+        QVERIFY(!tabSearch->errorMessage().isEmpty());
+
+        // Valid search + nextMatch()/prevMatch() wrap-around.
+        tabSearch->setPattern(QStringLiteral("ERROR"));
+        tabSearch->setIsRegex(false);
+        tabSearch->setCaseSensitive(true);
+        tabSearch->runSearch();
+        QVERIFY(waitUntil([&tab, tabSearch]() {
+            return !tabSearch->isSearching() && tab.latestMatchSet() != nullptr;
+        }));
+        QCOMPARE(tabSearch->matchCount(), 2LL);
+        QCOMPARE(tabSearch->limitExceededCount(), 0LL);
+        QCOMPARE(tabSearch->oversizedLinesSkipped(), 0LL);
+        QVERIFY(tabSearch->elapsedMs() >= 0.0);
+
+        tab.setCursorLine(0);
+        tabSearch->nextMatch();
+        QCOMPARE(tab.cursorLine(), 1LL);
+        tabSearch->nextMatch();
+        QCOMPARE(tab.cursorLine(), 3LL);
+        tabSearch->nextMatch(); // wraps to 1
+        QCOMPARE(tab.cursorLine(), 1LL);
+        tabSearch->prevMatch(); // wraps to 3
+        QCOMPARE(tab.cursorLine(), 3LL);
+        tabSearch->prevMatch();
+        QCOMPARE(tab.cursorLine(), 1LL);
+
+        // Export matches to file.
+        const QString exportPath = dir.filePath(QStringLiteral("matches.txt"));
+        tabSearch->exportMatches(QUrl::fromLocalFile(exportPath));
+        QVERIFY(waitUntil([&exportPath]() {
+            return QFileInfo::exists(exportPath) && QFileInfo(exportPath).size() > 0;
+        }));
+        QTest::qWait(20);
+
+        // Cancel & clear search with empty pattern.
+        tabSearch->cancelSearch();
+        QVERIFY(!tabSearch->isSearching());
+        tabSearch->setPattern(QString());
+        tabSearch->runSearch();
+        QCOMPARE(tabSearch->matchCount(), 0LL);
+        tab.shutdownDetached();
+    }
+
+    void logTabControllerAndAppControllerEdgeCases() {
+        // Static helpers: formatFileSize & encodingToString / encodingFromString
+        QCOMPARE(LogTabController::formatFileSize(512ULL), QStringLiteral("512 B"));
+        QCOMPARE(LogTabController::formatFileSize(2048ULL), QStringLiteral("2.0 KiB"));
+        QCOMPARE(LogTabController::formatFileSize(3ULL * 1024ULL * 1024ULL),
+                 QStringLiteral("3.0 MiB"));
+        QCOMPARE(LogTabController::formatFileSize(2ULL * 1024ULL * 1024ULL * 1024ULL),
+                 QStringLiteral("2.00 GiB"));
+
+        const QStringList allEncNames{
+            QStringLiteral("UTF-8"),        QStringLiteral("UTF-16LE"),
+            QStringLiteral("UTF-16BE"),     QStringLiteral("UTF-32LE"),
+            QStringLiteral("UTF-32BE"),     QStringLiteral("ISO-8859-1"),
+            QStringLiteral("windows-1252"), QStringLiteral("Shift_JIS"),
+            QStringLiteral("GB18030"),      QStringLiteral("EUC-KR"),
+        };
+        for (const QString& name : allEncNames) {
+            const auto id = LogTabController::encodingFromString(name);
+            QCOMPARE(LogTabController::encodingToString(id), name);
+        }
+        QCOMPARE(LogTabController::encodingFromString(QStringLiteral("unknown-enc")),
+                 qlogg::core::EncodingId::Utf8);
+
+        // Standalone PreferencesController helpers & singleton
+        {
+            PreferencesController standalone;
+            PreferencesController::setInstance(&standalone);
+            QCOMPARE(PreferencesController::instance(), &standalone);
+            QCOMPARE(PreferencesController::create(nullptr, nullptr), &standalone);
+            QVERIFY(!standalone.appVersion().isEmpty());
+            QCOMPARE(standalone.appId(), QStringLiteral("io.github.jatkeshave.QLogg"));
+            QCOMPARE(standalone.licenseId(), QStringLiteral("Apache-2.0"));
+            QVERIFY(!standalone.configFilePath().isEmpty());
+            QCOMPARE(standalone.configSchemaVersion(), 1);
+            QVERIFY(!standalone.configReadOnly());
+            QVERIFY(standalone.configWarningMessage().isEmpty());
+            QVERIFY(!standalone.stagingDirectoryPath().isEmpty());
+            standalone.setEnableVectorscan(false);
+            QVERIFY(!standalone.enableVectorscan());
+            standalone.setWrapLines(true);
+            QVERIFY(standalone.wrapLines());
+            standalone.setShowLineNumbers(false);
+            QVERIFY(!standalone.showLineNumbers());
+            standalone.reloadFromStore(); // no-op when m_configStore == nullptr
+            QCOMPARE(PreferencesController::actionDisplayName(QStringLiteral("customId")),
+                     QStringLiteral("customId"));
+            QCOMPARE(standalone.formatKeyCombination(Qt::Key_Backtab, Qt::ShiftModifier),
+                     QStringLiteral("Shift+Tab"));
+            QCOMPARE(standalone.recordShortcut(QStringLiteral("open"), QStringLiteral("Ctrl+O")),
+                     QString()); // same sequence no-op
+            standalone.removeShortcut(QStringLiteral("unknown"));
+            standalone.removeShortcut(QStringLiteral("open"));
+            standalone.removeShortcut(QStringLiteral("open")); // already empty no-op
+            QVERIFY(PreferencesController::loadThirdPartyNoticesText(
+                        QStringLiteral(":/does/not/exist.md"))
+                        .contains(QStringLiteral("Apache-2.0")));
+            PreferencesController::setInstance(nullptr);
+        }
+
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString f1 = root.filePath(QStringLiteral("one.log"));
+        const QString f2 = root.filePath(QStringLiteral("two.log"));
+        for (const QString& p : {f1, f2}) {
+            QFile f(p);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("line-a\nline-b\nline-c\n");
+            f.close();
+        }
+
+        ApplicationController app(root.filePath(QStringLiteral("cfg")),
+                                  root.filePath(QStringLiteral("state")));
+        ApplicationController::setInstance(&app);
+        QCOMPARE(ApplicationController::instance(), &app);
+        QCOMPARE(ApplicationController::create(nullptr, nullptr), &app);
+        QVERIFY(ApplicationController::autoWorkerThreadCount() >= 1U);
+        QVERIFY(!app.hasAnyPortalTab());
+        QVERIFY(!app.openPath(QStringLiteral("   ")));
+
+        // Highlighter selector switching & disabling
+        QVERIFY(!app.highlighterSetNames().isEmpty());
+        QCOMPARE(app.activeHighlighterIndex(), 0);
+        QVERIFY(!app.activeHighlighterName().isEmpty());
+        app.setActiveHighlighterIndex(-1);
+        QCOMPARE(app.activeHighlighterIndex(), -1);
+        QCOMPARE(app.activeHighlighterName(), QString());
+        app.setActiveHighlighterIndex(-1); // no-op
+        app.setActiveHighlighterIndex(0);
+        QCOMPARE(app.activeHighlighterIndex(), 0);
+
+        // Open two tabs, dedupe existing, nextTab, sendSelectionToScratchpad, handleIpcOpenFiles
+        QSignalSpy raiseSpy(&app, &ApplicationController::raiseWindowRequested);
+        app.handleIpcOpenFiles({f1, f2}, QStringLiteral("tok-ipc"));
+        QCOMPARE(raiseSpy.count(), 1);
+        QCOMPARE(app.tabCount(), 2);
+        QCOMPARE(app.tabs().size(), 2);
+        QVERIFY(app.openPath(f1)); // focuses existing tab 0
+        QCOMPARE(app.activeTabIndex(), 0);
+        app.nextTab();
+        QCOMPARE(app.activeTabIndex(), 1);
+        app.sendSelectionToScratchpad(QStringLiteral("hello"));
+        QCOMPARE(app.activeScreen(), 2);
+        app.scratchpadController()->waitForIdle();
+
+        // LogTabController bookmarks, banners, portal request error branches, stdin pipe tab
+        LogTabController* tab = app.activeTab();
+        QVERIFY(tab != nullptr);
+        QVERIFY(waitUntil([tab]() { return !tab->isIndexing() && tab->totalLines() == 3; }));
+        tab->toggleBookmark(0);
+        tab->toggleBookmark(2);
+        tab->setCursorLine(0);
+        tab->nextBookmark();
+        QCOMPARE(tab->cursorLine(), 2LL);
+        tab->nextBookmark(); // wraps to 0
+        QCOMPARE(tab->cursorLine(), 0LL);
+        tab->prevBookmark(); // wraps to 2
+        QCOMPARE(tab->cursorLine(), 2LL);
+        tab->removeBookmark(2);
+        QCOMPARE(tab->bookmarks().size(), 1);
+        tab->clearBookmarks();
+        QVERIFY(tab->bookmarks().isEmpty());
+
+        tab->jumpToLine(2);
+        QCOMPARE(tab->cursorLine(), 1LL);
+        tab->setFollowTail(true);
+        QCOMPARE(tab->tailCacheStatusText(), QStringLiteral("LIVE"));
+        tab->setFollowTail(false);
+        tab->setWindowedFallbackIndicator(true);
+        QVERIFY(tab->warningStatusText().contains(QStringLiteral("Win")));
+        tab->setWindowedFallbackIndicator(false);
+        tab->dismissBanner();
+        tab->requestParentFolderPortalAccess(
+            QUrl::fromLocalFile(root.filePath(QStringLiteral("no"))));
+        QCOMPARE(tab->bannerSeverity(), QStringLiteral("error"));
+        tab->cancelParentFolderPortalAccess();
+
+        // Stdin tab via POSIX pipe
+        int pipeFds[2]{-1, -1};
+        QCOMPARE(::pipe(pipeFds), 0);
+        const char stdinData[] = "stdin-1\nstdin-2\n";
+        const ssize_t wrote = ::write(pipeFds[1], stdinData, sizeof(stdinData) - 1U);
+        QCOMPARE(wrote, static_cast<ssize_t>(sizeof(stdinData) - 1U));
+        ::close(pipeFds[1]);
+        app.openStdinTab(pipeFds[0]);
+        QCOMPARE(app.tabCount(), 3);
+        LogTabController* stdinTab = app.activeTab();
+        QVERIFY(stdinTab != nullptr && stdinTab->isStdinTab());
+        QVERIFY(waitUntil([stdinTab]() {
+            const auto snap = stdinTab->latestSnapshot();
+            return snap != nullptr && snap->isSourceComplete && !stdinTab->isIndexing() &&
+                   stdinTab->totalLines() == 2;
+        }));
+        ::close(pipeFds[0]);
+        QCoreApplication::processEvents();
+
+        app.closeTab(2);
+        app.closeTab(1);
+        app.closeTab(0);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QCOMPARE(app.tabCount(), 0);
+        app.setActiveTabIndex(0);
+        app.nextTab(); // no-op when <= 1 tab
+
+        ApplicationController::setInstance(nullptr);
     }
 };
 

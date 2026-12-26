@@ -19,10 +19,12 @@
 #include "qlogg/core/Types.h"
 
 #include <QByteArray>
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QGuiApplication>
 #include <QImage>
 #include <QPainter>
 #include <QSignalSpy>
@@ -134,15 +136,21 @@ private slots:
     void highlightersControllerCapsImportAndSnapshotBroadcast();
     void predefinedFiltersMetaJsonPortalAndClearCache();
     void viewportHighlighterPrecedenceAndArchiveOpen();
+    void streamingJsonFormatterExhaustiveBranches();
+    void scratchpadPipelineAllTransformsControlsAndLimits();
+    void predefinedFiltersValidationErrorsAndMetaEdgeCases();
+    void highlightersControllerCrudAndImportErrors();
 
 private:
     QTemporaryDir m_xdgRoot;
     QByteArray m_prevCacheHome;
     QByteArray m_prevConfigHome;
     QByteArray m_prevStateHome;
+    QByteArray m_prevDataHome;
     bool m_hadCacheHome = false;
     bool m_hadConfigHome = false;
     bool m_hadStateHome = false;
+    bool m_hadDataHome = false;
 };
 
 void TstAppPowerWorkflows::initTestCase() {
@@ -150,20 +158,25 @@ void TstAppPowerWorkflows::initTestCase() {
     const QString cacheDir = m_xdgRoot.filePath(QStringLiteral("cache"));
     const QString configDir = m_xdgRoot.filePath(QStringLiteral("config"));
     const QString stateDir = m_xdgRoot.filePath(QStringLiteral("state"));
+    const QString dataDir = m_xdgRoot.filePath(QStringLiteral("data"));
     QVERIFY(QDir().mkpath(cacheDir));
     QVERIFY(QDir().mkpath(configDir));
     QVERIFY(QDir().mkpath(stateDir));
+    QVERIFY(QDir().mkpath(dataDir));
 
     m_hadCacheHome = qEnvironmentVariableIsSet("XDG_CACHE_HOME");
     m_hadConfigHome = qEnvironmentVariableIsSet("XDG_CONFIG_HOME");
     m_hadStateHome = qEnvironmentVariableIsSet("XDG_STATE_HOME");
+    m_hadDataHome = qEnvironmentVariableIsSet("XDG_DATA_HOME");
     m_prevCacheHome = qgetenv("XDG_CACHE_HOME");
     m_prevConfigHome = qgetenv("XDG_CONFIG_HOME");
     m_prevStateHome = qgetenv("XDG_STATE_HOME");
+    m_prevDataHome = qgetenv("XDG_DATA_HOME");
 
     qputenv("XDG_CACHE_HOME", cacheDir.toUtf8());
     qputenv("XDG_CONFIG_HOME", configDir.toUtf8());
     qputenv("XDG_STATE_HOME", stateDir.toUtf8());
+    qputenv("XDG_DATA_HOME", dataDir.toUtf8());
 }
 
 void TstAppPowerWorkflows::cleanupTestCase() {
@@ -181,6 +194,11 @@ void TstAppPowerWorkflows::cleanupTestCase() {
         qputenv("XDG_STATE_HOME", m_prevStateHome);
     } else {
         qunsetenv("XDG_STATE_HOME");
+    }
+    if (m_hadDataHome) {
+        qputenv("XDG_DATA_HOME", m_prevDataHome);
+    } else {
+        qunsetenv("XDG_DATA_HOME");
     }
 }
 
@@ -792,6 +810,618 @@ void TstAppPowerWorkflows::viewportHighlighterPrecedenceAndArchiveOpen() {
         QCOMPARE(app.tabCount(), 0);
         QVERIFY(!app.isStagedDirOpen(stagedDir));
     }
+}
+
+void TstAppPowerWorkflows::streamingJsonFormatterExhaustiveBranches() {
+    // 1. BoundedBufferDevice direct API checks (isSequential, capBytes, bytesStored, readData,
+    //    negative write len, cap exceeded).
+    {
+        std::string sink;
+        BoundedBufferDevice dev(sink, 8U);
+        QVERIFY(dev.isSequential());
+        QCOMPARE(dev.capBytes(), std::size_t{8U});
+        QCOMPARE(dev.bytesStored(), std::size_t{0U});
+        QVERIFY(!dev.capExceeded());
+        char buf[4]{};
+        QCOMPARE(dev.read(buf, 4), qint64{-1});
+        QCOMPARE(dev.write("abcd", 4), qint64{4});
+        QCOMPARE(dev.bytesStored(), std::size_t{4U});
+        QCOMPARE(dev.write("efghij", 6), qint64{-1});
+        QVERIFY(dev.capExceeded());
+        QCOMPARE(dev.bytesStored(), std::size_t{4U});
+    }
+
+    // 2. isValidUtf8 across ASCII, valid 2/3/4-byte, overlong, surrogates, > U+10FFFF, truncated,
+    //    and invalid continuation bytes.
+    QVERIFY(StreamingJsonFormatter::isValidUtf8("ascii ok"));
+    QVERIFY(StreamingJsonFormatter::isValidUtf8("\xC3\xA9"            // 2-byte
+                                                "\xE0\xA0\x80"        // 3-byte E0 lower bound
+                                                "\xE2\x82\xAC"        // 3-byte E2
+                                                "\xED\x9F\xBF"        // 3-byte ED upper bound
+                                                "\xEE\x80\x80"        // 3-byte EE
+                                                "\xF0\x90\x80\x80"    // 4-byte F0 lower bound
+                                                "\xF1\x80\x80\x80"    // 4-byte F1
+                                                "\xF4\x8F\xBF\xBF")); // 4-byte F4 upper bound
+    const std::array<std::string_view, 11> badUtf8{
+        "\x80",             // stray continuation
+        "\xC0\xAF",         // overlong 2-byte
+        "\xC2",             // truncated 2-byte
+        "\xC2\x41",         // bad continuation
+        "\xE0\x80\x80",     // overlong 3-byte E0
+        "\xED\xA0\x80",     // surrogate ED
+        "\xE2\x82",         // truncated 3-byte
+        "\xE2\x82\x41",     // bad 3rd byte
+        "\xF0\x80\x80\x80", // overlong 4-byte F0
+        "\xF4\x90\x80\x80", // > U+10FFFF
+        "\xF1\x80\x80",     // truncated 4-byte
+    };
+    for (const std::string_view sample : badUtf8) {
+        QVERIFY(!StreamingJsonFormatter::isValidUtf8(sample));
+    }
+
+    // 3. Valid JSON: UTF-8 BOM, all escapes, unicode escapes (upper/lower hex), literals,
+    //    negative/zero/fraction/exponent numbers, > 64 KiB single string (direct flush path).
+    {
+        std::string out;
+        std::string err;
+        const std::string allValid =
+            "\xEF\xBB\xBF"
+            R"(  [true, false, null, 0, -0, 42, -3.14e-2, 1E+5, )"
+            R"("a\"\\\/\b\f\n\r\t\u0041\u00af\u00AF\uD83D\uDE00", {}, []]  )";
+        QVERIFY2(StreamingJsonFormatter::format(allValid, out, err), err.c_str());
+        QVERIFY(out.find("true") != std::string::npos);
+        QVERIFY(out.find("false") != std::string::npos);
+        QVERIFY(out.find("null") != std::string::npos);
+        QVERIFY(out.find("-3.14e-2") != std::string::npos);
+        QVERIFY(out.find("1E+5") != std::string::npos);
+
+        // Large string >= 64 KiB triggers put() direct-write branch.
+        const std::string largeStr = std::string("{\"big\":\"") + std::string(70000U, 'Z') + "\"}";
+        QVERIFY2(StreamingJsonFormatter::format(largeStr, out, err), err.c_str());
+        QVERIFY(out.size() > 70000U);
+
+        // Large whitespace + large number/fraction/exponent checking pollStop() across 4 KiB.
+        const std::string padded = std::string(5000U, ' ') + "1" + std::string(4200U, '0') + "." +
+                                   std::string(4200U, '1') + "e+" + std::string(4200U, '2');
+        QVERIFY2(StreamingJsonFormatter::format(padded, out, err), err.c_str());
+
+        // Large string buffer >= 64 KiB in small chunks triggers m_buffer flush threshold.
+        std::string manyItems = "[";
+        for (int i = 0; i < 6000; ++i) {
+            if (i > 0) {
+                manyItems.push_back(',');
+            }
+            manyItems.append("\"item_payload\"");
+        }
+        manyItems.push_back(']');
+        QVERIFY2(StreamingJsonFormatter::format(manyItems, out, err), err.c_str());
+        QVERIFY(out.size() > 80000U);
+    }
+
+    // 4. Exhaustive rejection branches.
+    const std::array<std::string_view, 23> moreInvalid{
+        "",                 // empty input
+        "   \t\r\n  ",      // whitespace only
+        "[",                // unclosed array
+        "{",                // unclosed object
+        "{1:2}",            // non-string object key
+        R"({"a" 1})",       // missing colon
+        R"({"a":1 "b":2})", // missing comma/brace in object
+        "[1 2]",            // missing comma/bracket in array
+        "\"unterminated",   // unterminated string
+        "\"trailing\\",     // unterminated escape at EOF
+        R"("\uD83D")",      // lone high surrogate
+        R"("\uD83Dabc")",   // high surrogate without \u
+        R"("\uD83D\u123")", // high surrogate with short low escape
+        "-",                // bare minus
+        "-x",               // minus non-digit
+        "1e",               // missing exponent digits
+        "1e+",              // missing exponent digits after sign
+        "1e-",              // missing exponent digits after sign
+        "tru",              // truncated literal
+        "fals",             // truncated literal
+        "nul",              // truncated literal
+        "\xFF",             // invalid UTF-8 at value position
+        "@",                // unexpected character
+    };
+    for (const std::string_view sample : moreInvalid) {
+        std::string out = "dirty";
+        std::string err;
+        QVERIFY2(!StreamingJsonFormatter::format(sample, out, err),
+                 std::string("Expected rejection for: ").append(sample).c_str());
+        QVERIFY(out.empty());
+        QVERIFY(!err.empty());
+    }
+
+    // 5. Cancellation inside whitespace, string, number int/frac/exp.
+    {
+        std::stop_source ss;
+        ss.request_stop();
+        std::string out;
+        std::string err;
+        QVERIFY(!StreamingJsonFormatter::format("   []", out, err, ss.get_token()));
+        QCOMPARE(err, std::string("Cancelled"));
+    }
+}
+
+void TstAppPowerWorkflows::scratchpadPipelineAllTransformsControlsAndLimits() {
+    // 1. Metadata & helper coverage.
+    const QVariantList decoders = ScratchpadPipelineController::availableDecoders();
+    QCOMPARE(decoders.size(), 9);
+    QCOMPARE(ScratchpadPipelineController::maxStages(), 16);
+    QVERIFY(ScratchpadPipelineController::isKnownDecoder(QStringLiteral("json")));
+    QVERIFY(!ScratchpadPipelineController::isKnownDecoder(QStringLiteral("nope")));
+    QCOMPARE(ScratchpadPipelineController::decoderLabel(QStringLiteral("xml")),
+             QStringLiteral("XML"));
+    QCOMPARE(ScratchpadPipelineController::decoderLabel(QStringLiteral("custom-id")),
+             QStringLiteral("custom-id"));
+
+    // 2. Single-stage applyStage coverage across all 9 decoders (valid + error cases).
+    {
+        std::string out;
+        std::string err;
+        QVERIFY(
+            !ScratchpadPipelineController::applyStage(QStringLiteral("nope"), "abc", out, err, {}));
+        QVERIFY(!err.empty());
+
+        QVERIFY(ScratchpadPipelineController::applyStage(QStringLiteral("url"), "hello%20world+ok",
+                                                         out, err, {}));
+        QVERIFY(out.find("hello world") != std::string::npos);
+
+        QVERIFY(ScratchpadPipelineController::applyStage(QStringLiteral("hex"), "48656c6c6f", out,
+                                                         err, {}));
+        QCOMPARE(out, std::string("Hello"));
+        QVERIFY(
+            !ScratchpadPipelineController::applyStage(QStringLiteral("hex"), "ZZZ", out, err, {}));
+
+        QVERIFY(ScratchpadPipelineController::applyStage(
+            QStringLiteral("html"), "&lt;tag&gt; &amp; &quot;ok&quot;", out, err, {}));
+        QVERIFY(out.find("<tag>") != std::string::npos);
+
+        QVERIFY(ScratchpadPipelineController::applyStage(QStringLiteral("timestamp"), "1700000000",
+                                                         out, err, {}));
+        QVERIFY(out.find("2023") != std::string::npos);
+        QVERIFY(!ScratchpadPipelineController::applyStage(QStringLiteral("timestamp"), "not-a-ts",
+                                                          out, err, {}));
+
+        // Base64 valid & invalid
+        QVERIFY(ScratchpadPipelineController::applyStage(QStringLiteral("base64"), "aGVsbG8=", out,
+                                                         err, {}));
+        QCOMPARE(out, std::string("hello"));
+        QVERIFY(!ScratchpadPipelineController::applyStage(QStringLiteral("base64"), "!!!", out, err,
+                                                          {}));
+
+        // JWT valid (triggers prettyPrintJwtSections on HEADER + PAYLOAD) & invalid
+        const std::string jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9."
+                                "eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIn0."
+                                "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
+        QVERIFY2(ScratchpadPipelineController::applyStage(QStringLiteral("jwt"), jwt, out, err, {}),
+                 err.c_str());
+        QVERIFY(out.find("\"alg\": \"HS256\"") != std::string::npos);
+        QVERIFY(out.find("\"sub\": \"1234567890\"") != std::string::npos);
+        QVERIFY(!ScratchpadPipelineController::applyStage(QStringLiteral("jwt"), "bad.jwt", out,
+                                                          err, {}));
+
+        // Gzip/Zlib inflate valid & invalid
+        const QByteArray gz = makeGzipBytes("inflated-payload");
+        QVERIFY2(ScratchpadPipelineController::applyStage(
+                     QStringLiteral("gzip"),
+                     std::string_view(gz.constData(), static_cast<std::size_t>(gz.size())), out,
+                     err, {}),
+                 err.c_str());
+        QCOMPARE(out, std::string("inflated-payload"));
+        QVERIFY(!ScratchpadPipelineController::applyStage(QStringLiteral("gzip"), "not-gzip", out,
+                                                          err, {}));
+
+        // XML formatting: declaration + standalone, comment, PI, CDATA, malformed, cancellation.
+        const std::string richXml = "<?xml version=\"1.0\" standalone=\"yes\"?>"
+                                    "<?pi data?><!--comment--><root><![CDATA[<raw>]]></root>";
+        QVERIFY2(ScratchpadPipelineController::formatXml(richXml, out, err, {}), err.c_str());
+        QVERIFY(out.find("<!--comment-->") != std::string::npos);
+        QVERIFY(out.find("<![CDATA[<raw>]]>") != std::string::npos);
+        QVERIFY(ScratchpadPipelineController::formatXml("<?xml version=\"1.0\"?><root>text</root>",
+                                                        out, err, {}));
+        QVERIFY(!ScratchpadPipelineController::formatXml("<root><unclosed>", out, err, {}));
+        QVERIFY(!err.empty());
+        {
+            std::stop_source ss;
+            ss.request_stop();
+            QVERIFY(!ScratchpadPipelineController::formatXml("<root/>", out, err, ss.get_token()));
+            QCOMPARE(err, std::string("Cancelled"));
+        }
+    }
+
+    // 3. Multi-row & truncated hex preview (invalid UTF-8 and > kMaxPreviewBytes binary).
+    {
+        bool truncated = false;
+        bool hexMode = false;
+        std::string invalidUtf8(32U, static_cast<char>(0xFFU));
+        invalidUtf8[0] = 'A';
+        const QString hexPreview =
+            ScratchpadPipelineController::buildPreview(invalidUtf8, truncated, hexMode);
+        QVERIFY(hexMode);
+        QVERIFY(!truncated);
+        QVERIFY(hexPreview.contains(QStringLiteral("00000000")));
+        QVERIFY(hexPreview.contains(QStringLiteral("00000010")));
+
+        // Truncated UTF-8 cut mid-codepoint backs up over continuation bytes.
+        std::string utf8Big(ScratchpadPipelineController::kMaxPreviewBytes - 1U, 'a');
+        utf8Big.append("\xE2\x82\xAC"); // straddles 1 MiB boundary
+        utf8Big.append("tail");
+        const QString truncUtf8 =
+            ScratchpadPipelineController::buildPreview(utf8Big, truncated, hexMode);
+        QVERIFY(!hexMode);
+        QVERIFY(truncated);
+        QVERIFY(truncUtf8.size() ==
+                static_cast<qsizetype>(ScratchpadPipelineController::kMaxPreviewBytes - 1U));
+    }
+
+    // 4. Controller lifecycle: create singleton, moveStage, removeStage, clearStages,
+    //    applyDetectedFormat, cancel, clear, clipboard helpers, saveToFile error paths.
+    {
+        ScratchpadPipelineController ctrl;
+        ScratchpadPipelineController::setInstance(&ctrl);
+        QCOMPARE(ScratchpadPipelineController::instance(), &ctrl);
+        QCOMPARE(ScratchpadPipelineController::create(nullptr, nullptr), &ctrl);
+
+        ctrl.setRawInput(QStringLiteral(R"({"hello":"world"})"));
+        ctrl.setRawInput(QStringLiteral(R"({"hello":"world"})")); // no-op
+        ctrl.waitForIdle();
+        QCOMPARE(ctrl.detectedFormatId(), QStringLiteral("json"));
+        ctrl.applyDetectedFormat();
+        ctrl.waitForIdle();
+        QCOMPARE(ctrl.stages().size(), 1);
+        QVERIFY(ctrl.outputPreview().contains(QStringLiteral("  \"hello\": \"world\"")));
+
+        QVERIFY(ctrl.addStage(QStringLiteral("url")));
+        ctrl.waitForIdle();
+        QCOMPARE(ctrl.stages().size(), 2);
+
+        // Out-of-bounds / no-op moves and removals
+        ctrl.moveStage(-1, 0);
+        ctrl.moveStage(0, 0);
+        ctrl.moveStage(0, 99);
+        ctrl.moveStage(1, 0);
+        ctrl.waitForIdle();
+        QCOMPARE(ctrl.stages().at(0), QStringLiteral("url"));
+        ctrl.removeStage(-1);
+        ctrl.removeStage(99);
+        ctrl.removeStage(1);
+        ctrl.waitForIdle();
+        QCOMPARE(ctrl.stages().size(), 1);
+
+        // Pre-stopped runPipeline reports cancelled.
+        {
+            std::stop_source ss;
+            ss.request_stop();
+            const ScratchpadRunResult cancelled = ScratchpadPipelineController::runPipeline(
+                "abc", {QStringLiteral("url")}, ss.get_token());
+            QVERIFY(cancelled.cancelled);
+        }
+
+        // Clipboard helpers
+        ctrl.copyFormatted();
+        ctrl.copyFull();
+        if (QClipboard* cb = QGuiApplication::clipboard(); cb != nullptr) {
+            QVERIFY(cb->text().contains(QStringLiteral("hello")));
+            cb->setText(QStringLiteral("pasted-sample"));
+            ctrl.pasteClipboard();
+            ctrl.waitForIdle();
+            QCOMPARE(ctrl.rawInput(), QStringLiteral("pasted-sample"));
+        }
+
+        // saveToFile invalid destinations
+        QVERIFY(!ctrl.saveToFile(QUrl()));
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString blocker = dir.filePath(QStringLiteral("blocker"));
+        QVERIFY(writeBytesToFile(blocker, "x"));
+        QVERIFY(!ctrl.saveToFile(QUrl::fromLocalFile(blocker + QStringLiteral("/out.txt"))));
+
+        // cancel(), clearStages(), clear() (and no-op clearStages)
+        ctrl.cancel();
+        ctrl.clearStages();
+        ctrl.clearStages(); // no-op when empty
+        ctrl.waitForIdle();
+        QVERIFY(ctrl.stages().isEmpty());
+        ctrl.clear();
+        ctrl.waitForIdle();
+        QVERIFY(ctrl.rawInput().isEmpty());
+        QCOMPARE(ctrl.detectedFormatLabel(), QString());
+
+        ScratchpadPipelineController::setInstance(nullptr);
+    }
+}
+
+void TstAppPowerWorkflows::predefinedFiltersValidationErrorsAndMetaEdgeCases() {
+    QTemporaryDir cfgDir;
+    QTemporaryDir stateDir;
+    QTemporaryDir stagingDir;
+    QTemporaryDir logDir;
+    QVERIFY(cfgDir.isValid());
+    QVERIFY(stateDir.isValid());
+    QVERIFY(stagingDir.isValid());
+    QVERIFY(logDir.isValid());
+
+    ConfigStore store(cfgDir.path(), stateDir.path());
+    store.loadConfig();
+
+    PredefinedFiltersController pf(store);
+    PredefinedFiltersController::setInstance(&pf);
+    QCOMPARE(PredefinedFiltersController::instance(), &pf);
+    QCOMPARE(PredefinedFiltersController::create(nullptr, nullptr), &pf);
+
+    pf.setStagingBaseDir(stagingDir.path());
+    QCOMPARE(pf.stagingBaseDir(), stagingDir.path());
+    QVERIFY(pf.quotaBytes() >= qint64{8} * 1024 * 1024 * 1024);
+    QVERIFY(!pf.quotaText().isEmpty());
+    QVERIFY(!pf.usedText().isEmpty());
+    QVERIFY(
+        PredefinedFiltersController::isPortalPath(QStringLiteral("/run/user/1000/doc/abc/x.log")));
+    QVERIFY(!PredefinedFiltersController::isPortalPath(QStringLiteral("/var/log/x.log")));
+
+    // Validation errors on createFilter()
+    QVERIFY(!pf.createFilter(QStringLiteral("   "), QStringLiteral("ERR"), false, true));
+    QVERIFY(!pf.errorMessage().isEmpty());
+    pf.clearError();
+    QVERIFY(pf.errorMessage().isEmpty());
+    QVERIFY(!pf.createFilter(QStringLiteral("EmptyPat"), QString(), false, true));
+    QVERIFY(
+        !pf.createFilter(QStringLiteral("TooLong"), QString(513, QLatin1Char('a')), false, true));
+    QVERIFY(!pf.createFilter(QStringLiteral("BadRegex"), QStringLiteral("[unclosed"), true, true));
+
+    // Slug collision & non-alphanumeric name -> "filter" / "filter-2"
+    QVERIFY(pf.createFilter(QStringLiteral("---"), QStringLiteral("WARN"), false, false));
+    QVERIFY(pf.createFilter(QStringLiteral("!!!"), QStringLiteral("INFO"), false, false));
+    // Duplicate slug on regular name
+    QVERIFY(pf.createFilter(QStringLiteral("My Filter"), QStringLiteral("AAA"), false, true));
+    QVERIFY(pf.createFilter(QStringLiteral("My Filter"), QStringLiteral("BBB"), false, true));
+    QVERIFY(!pf.deleteFilter(QStringLiteral("nonexistent-id")));
+
+    // Search query filtering + no-op
+    pf.setSearchQuery(QStringLiteral("BBB"));
+    pf.setSearchQuery(QStringLiteral("BBB"));
+    QCOMPARE(pf.filters().size(), 1);
+    const QString bbbId = pf.filters().constFirst().toMap().value(QStringLiteral("id")).toString();
+    pf.setSearchQuery(QString());
+
+    // applyToActiveTab / combineOrWithActiveTab failure branches
+    QVERIFY(!pf.applyToActiveTab(QStringLiteral("missing-id")));
+    QVERIFY(!pf.applyToActiveTab(bbbId)); // no applyQueryFn yet
+    pf.setApplyQueryFn([](const QString&, bool, bool, bool combineOr) { return !combineOr; });
+    QVERIFY(pf.applyToActiveTab(bbbId));
+    QVERIFY(!pf.combineOrWithActiveTab(bbbId));
+
+    // Favorites add/list/remove & openOrExtract error/success branches
+    const QString logPath = logDir.filePath(QStringLiteral("fav.log"));
+    QVERIFY(writeBytesToFile(logPath, "hello\n"));
+    QVERIFY(pf.toggleFavorite(logPath, false));
+    QCOMPARE(pf.favorites().size(), 1);
+    QVERIFY(pf.favorites().constFirst().toMap().value(QStringLiteral("exists")).toBool());
+    QVERIFY(pf.toggleFavorite(logPath, false)); // removes existing
+    QVERIFY(pf.favorites().isEmpty());
+
+    QVERIFY(!pf.openOrExtract(QString()));
+    QVERIFY(!pf.openOrExtract(logDir.filePath(QStringLiteral("missing.log"))));
+    QVERIFY(!pf.openOrExtract(logPath)); // no openPathFn yet
+    pf.setOpenPathFn([](const QString& p) { return p.endsWith(QStringLiteral("fav.log")); });
+    QVERIFY(pf.openOrExtract(logPath));
+
+    // Staged dir edge cases: .tmp dir ignored in list (but counted in bytes), dir without
+    // meta.json uses dirname fallback, dir with oversized meta.json safely ignored,
+    // stray file ignored, isDirOpenFn marks dir open and skips deletion in clearArchiveCache.
+    const QString tmpSub = stagingDir.filePath(QStringLiteral("partial.tmp"));
+    const QString noMetaSub = stagingDir.filePath(QStringLiteral("plain_dir"));
+    const QString bigMetaSub = stagingDir.filePath(QStringLiteral("big_meta_dir"));
+    QVERIFY(QDir().mkpath(tmpSub));
+    QVERIFY(QDir().mkpath(noMetaSub));
+    QVERIFY(QDir().mkpath(bigMetaSub));
+    QVERIFY(writeBytesToFile(stagingDir.filePath(QStringLiteral("stray.txt")), "ignore"));
+    QVERIFY(writeBytesToFile(tmpSub + QStringLiteral("/part.log"), QByteArray(1024, 't')));
+    QVERIFY(writeBytesToFile(noMetaSub + QStringLiteral("/content.log"), "abc"));
+    QVERIFY(
+        writeBytesToFile(bigMetaSub + QStringLiteral("/meta.json"), QByteArray(70 * 1024, ' ')));
+
+    pf.setIsDirOpenFn([&noMetaSub](const QString& p) { return p == noMetaSub; });
+    pf.refreshStagedArchives();
+    QCOMPARE(pf.stagedArchives().size(), 2);
+    QVERIFY(pf.usedBytes() >= 1024);
+
+    const QVariantMap cleared = pf.clearArchiveCache();
+    QCOMPARE(cleared.value(QStringLiteral("skippedLockedDirs")).toInt(), 1);
+    QVERIFY(QDir(noMetaSub).exists());
+    QVERIFY(!QDir(bigMetaSub).exists());
+
+    // reloadFromStore()
+    pf.reloadFromStore();
+    // Standalone default-constructed instance check
+    PredefinedFiltersController standalone;
+    standalone.reloadFromStore(); // no-op when m_configStore == nullptr
+    QVERIFY(standalone.quotaBytes() > 0);
+
+    PredefinedFiltersController::setInstance(nullptr);
+}
+
+void TstAppPowerWorkflows::highlightersControllerCrudAndImportErrors() {
+    QTemporaryDir cfgDir;
+    QTemporaryDir stateDir;
+    QTemporaryDir ioDir;
+    QVERIFY(cfgDir.isValid());
+    QVERIFY(stateDir.isValid());
+    QVERIFY(ioDir.isValid());
+
+    ConfigStore store(cfgDir.path(), stateDir.path());
+    store.loadConfig();
+
+    HighlightersController hl(store);
+    HighlightersController::setInstance(&hl);
+    QCOMPARE(HighlightersController::instance(), &hl);
+    QCOMPARE(HighlightersController::create(nullptr, nullptr), &hl);
+    QCOMPARE(HighlightersController::maxRuleSets(), 16);
+    QCOMPARE(HighlightersController::maxRulesPerSet(), 16);
+    QCOMPARE(HighlightersController::maxPatternBytes(), 512);
+
+    // Default set CRUD, rename, updateRule, moveRuleUp/Down, deleteRule, deleteSet
+    hl.setRuleSets({});
+    QCOMPARE(hl.activeSetIndex(), -1);
+    QCOMPARE(hl.activeSetName(), QString());
+    QVERIFY(hl.activeSetRules().isEmpty());
+    QVERIFY(!hl.addRule()); // no active set
+    QVERIFY(!hl.updateRule(0, {}));
+    QVERIFY(!hl.moveRuleUp(0));
+    QVERIFY(!hl.moveRuleDown(0));
+    QVERIFY(!hl.deleteRule(0));
+    QVERIFY(!hl.deleteSet(0));
+    QVERIFY(!hl.renameSet(0, QStringLiteral("X")));
+
+    QVERIFY(hl.addSet(QStringLiteral("   "))); // defaults to "New Rule Set"
+    QCOMPARE(hl.activeSetName(), QStringLiteral("New Rule Set"));
+    QVERIFY(hl.isDirty());
+    QVERIFY(hl.renameSet(0, QStringLiteral("New Rule Set"))); // same name no-op
+    QVERIFY(hl.renameSet(0, QStringLiteral("Renamed")));
+    QCOMPARE(hl.activeSetName(), QStringLiteral("Renamed"));
+    QVERIFY(hl.addSet(QStringLiteral("Second")));
+    hl.selectSet(0);
+    hl.selectSet(0);  // no-op
+    hl.selectSet(99); // out of range no-op
+
+    QVERIFY(hl.addRule());
+    QVERIFY(hl.addRule());
+    QVERIFY(hl.updateRule(0, QVariantMap{
+                                 {QStringLiteral("enabled"), false},
+                                 {QStringLiteral("pattern"), QStringLiteral("INFO")},
+                                 {QStringLiteral("isRegex"), true},
+                                 {QStringLiteral("caseSensitive"), false},
+                                 {QStringLiteral("scope"), QStringLiteral("wholeLine")},
+                                 {QStringLiteral("fgColor"), QStringLiteral("#94CCFF")},
+                                 {QStringLiteral("bgColor"), QStringLiteral("#081C33")},
+                             }));
+    // Invalid scope rejected without mutating
+    QVERIFY(!hl.updateRule(0, QVariantMap{{QStringLiteral("scope"), QStringLiteral("bogus")}}));
+    QVERIFY(!hl.validationError().isEmpty());
+    // Invalid color stored with inline error; saveRuleSet() fails while invalid rule present
+    QVERIFY(!hl.updateRule(0, QVariantMap{{QStringLiteral("fgColor"), QStringLiteral("#ZZZ")}}));
+    QVERIFY(!hl.saveRuleSet());
+    QVERIFY(hl.updateRule(0, QVariantMap{{QStringLiteral("fgColor"), QStringLiteral("#94CCFF")},
+                                         {QStringLiteral("bgColor"), QString()}}));
+    hl.clearValidationError();
+    QVERIFY(hl.validationError().isEmpty());
+
+    QVERIFY(!hl.moveRuleUp(0));
+    QVERIFY(hl.moveRuleDown(0));
+    QVERIFY(hl.moveRuleUp(1));
+    QVERIFY(!hl.moveRuleDown(1));
+    QVERIFY(hl.deleteRule(1));
+    QVERIFY(hl.deleteSet(1));
+    QVERIFY(hl.saveRuleSet());
+    QVERIFY(!hl.isDirty());
+
+    // parseRuleSetsJson exhaustive rejection branches
+    QList<HighlighterRuleSetConfig> parsed;
+    QVERIFY(!HighlightersController::parseRuleSetsJson(
+                 QByteArray(HighlightersController::kMaxImportBytes + 1, ' '), parsed)
+                 .isEmpty());
+    QVERIFY(!HighlightersController::parseRuleSetsJson("{bad", parsed).isEmpty());
+    QVERIFY(!HighlightersController::parseRuleSetsJson("[]", parsed).isEmpty());
+    QVERIFY(
+        !HighlightersController::parseRuleSetsJson(R"({"schemaVersion":2,"ruleSets":[]})", parsed)
+             .isEmpty());
+    QVERIFY(
+        !HighlightersController::parseRuleSetsJson(R"({"schemaVersion":1,"ruleSets":{}})", parsed)
+             .isEmpty());
+    QVERIFY(
+        !HighlightersController::parseRuleSetsJson(R"({"schemaVersion":1,"ruleSets":[1]})", parsed)
+             .isEmpty());
+    QVERIFY(!HighlightersController::parseRuleSetsJson(
+                 R"({"schemaVersion":1,"ruleSets":[{"id":"s","name":"S","rules":{}}]})", parsed)
+                 .isEmpty());
+    QVERIFY(!HighlightersController::parseRuleSetsJson(
+                 R"({"schemaVersion":1,"ruleSets":[{"id":"s","name":"S","rules":[1]}]})", parsed)
+                 .isEmpty());
+    QVERIFY(!HighlightersController::parseRuleSetsJson(
+                 R"({"schemaVersion":1,"ruleSets":[{"id":"s","name":"S","rules":[)"
+                 R"({"id":"r","pattern":"A","scope":"bad"}]}]})",
+                 parsed)
+                 .isEmpty());
+    // Alias fgColor/bgColor fields accepted
+    QVERIFY(HighlightersController::parseRuleSetsJson(
+                R"({"schemaVersion":1,"ruleSets":[{"id":"s","name":"S","rules":[)"
+                R"({"id":"r","pattern":"A","fgColor":"#112233","bgColor":"#445566"}]}]})",
+                parsed)
+                .isEmpty());
+    QCOMPARE(parsed.size(), 1);
+    QCOMPARE(parsed.at(0).rules.at(0).fgColorHex, QStringLiteral("#112233"));
+
+    // > 16 sets and > 16 rules JSON rejections
+    {
+        QByteArray tooManySets = R"({"schemaVersion":1,"ruleSets":[)";
+        for (int i = 0; i < 17; ++i) {
+            if (i > 0) {
+                tooManySets.append(',');
+            }
+            tooManySets.append(QByteArrayLiteral(R"({"id":"s)") + QByteArray::number(i) +
+                               QByteArrayLiteral(R"(","name":"N","rules":[]})"));
+        }
+        tooManySets.append("]}");
+        QVERIFY(!HighlightersController::parseRuleSetsJson(tooManySets, parsed).isEmpty());
+
+        QByteArray tooManyRules =
+            R"({"schemaVersion":1,"ruleSets":[{"id":"s","name":"S","rules":[)";
+        for (int i = 0; i < 17; ++i) {
+            if (i > 0) {
+                tooManyRules.append(',');
+            }
+            tooManyRules.append(QByteArrayLiteral(R"({"id":"r)") + QByteArray::number(i) +
+                                QByteArrayLiteral(R"(","pattern":"A"})"));
+        }
+        tooManyRules.append("]}]}");
+        QVERIFY(!HighlightersController::parseRuleSetsJson(tooManyRules, parsed).isEmpty());
+    }
+
+    // validateRule & validateRuleSets direct error paths
+    HighlighterRuleConfig badRule;
+    QVERIFY(!HighlightersController::validateRule(badRule).isEmpty()); // empty id
+    badRule.id = QStringLiteral("r1");
+    QVERIFY(!HighlightersController::validateRule(badRule).isEmpty()); // empty pattern
+    badRule.pattern = QStringLiteral("A");
+    badRule.fgColorHex = QStringLiteral("#112233");
+    badRule.bgColorHex = QStringLiteral("not-hex");
+    QVERIFY(!HighlightersController::validateRule(badRule).isEmpty()); // bad bgColor
+
+    HighlighterRuleSetConfig emptyIdSet;
+    QVERIFY(!HighlightersController::validateRuleSets({emptyIdSet}).isEmpty());
+    emptyIdSet.id = QStringLiteral("s1");
+    QVERIFY(!HighlightersController::validateRuleSets({emptyIdSet}).isEmpty()); // empty name
+    emptyIdSet.name = QStringLiteral("S1");
+    for (int i = 0; i < 17; ++i) {
+        HighlighterRuleConfig r;
+        r.id = QStringLiteral("r%1").arg(i);
+        r.pattern = QStringLiteral("A");
+        emptyIdSet.rules.append(r);
+    }
+    QVERIFY(!HighlightersController::validateRuleSets({emptyIdSet}).isEmpty());
+
+    QList<HighlighterRuleSetConfig> seventeenSets;
+    for (int i = 0; i < 17; ++i) {
+        HighlighterRuleSetConfig s;
+        s.id = QStringLiteral("s%1").arg(i);
+        s.name = QStringLiteral("S%1").arg(i);
+        seventeenSets.append(s);
+    }
+    QVERIFY(!HighlightersController::validateRuleSets(seventeenSets).isEmpty());
+
+    // importJson / exportJson I/O error branches
+    QVERIFY(!hl.importJson(QUrl::fromLocalFile(ioDir.filePath(QStringLiteral("missing.json")))));
+    const QString blocker = ioDir.filePath(QStringLiteral("blocker"));
+    QVERIFY(writeBytesToFile(blocker, "x"));
+    QVERIFY(!hl.exportJson(QUrl::fromLocalFile(blocker + QStringLiteral("/out.json"))));
+
+    // Default-constructed standalone controller
+    HighlightersController standalone;
+    standalone.reloadFromStore(); // no-op when m_configStore == nullptr
+    QCOMPARE(standalone.ruleSets().size(), 1);
+
+    HighlightersController::setInstance(nullptr);
 }
 
 QTEST_MAIN(TstAppPowerWorkflows)

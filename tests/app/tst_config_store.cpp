@@ -56,7 +56,58 @@ std::vector<std::byte> toBytesFromString(const std::string& s) {
 class ConfigStoreAndDecoderTest : public QObject {
     Q_OBJECT
 
+private:
+    QTemporaryDir m_xdgRoot;
+    QByteArray m_prevConfigHome;
+    QByteArray m_prevCacheHome;
+    QByteArray m_prevStateHome;
+    QByteArray m_prevDataHome;
+    bool m_hadConfigHome = false;
+    bool m_hadCacheHome = false;
+    bool m_hadStateHome = false;
+    bool m_hadDataHome = false;
+
 private slots:
+    void initTestCase() {
+        QVERIFY(m_xdgRoot.isValid());
+        const QString cfgDir = m_xdgRoot.filePath(QStringLiteral("config"));
+        const QString cacheDir = m_xdgRoot.filePath(QStringLiteral("cache"));
+        const QString stateDir = m_xdgRoot.filePath(QStringLiteral("state"));
+        const QString dataDir = m_xdgRoot.filePath(QStringLiteral("data"));
+        QVERIFY(QDir().mkpath(cfgDir));
+        QVERIFY(QDir().mkpath(cacheDir));
+        QVERIFY(QDir().mkpath(stateDir));
+        QVERIFY(QDir().mkpath(dataDir));
+
+        m_hadConfigHome = qEnvironmentVariableIsSet("XDG_CONFIG_HOME");
+        m_hadCacheHome = qEnvironmentVariableIsSet("XDG_CACHE_HOME");
+        m_hadStateHome = qEnvironmentVariableIsSet("XDG_STATE_HOME");
+        m_hadDataHome = qEnvironmentVariableIsSet("XDG_DATA_HOME");
+        m_prevConfigHome = qgetenv("XDG_CONFIG_HOME");
+        m_prevCacheHome = qgetenv("XDG_CACHE_HOME");
+        m_prevStateHome = qgetenv("XDG_STATE_HOME");
+        m_prevDataHome = qgetenv("XDG_DATA_HOME");
+
+        qputenv("XDG_CONFIG_HOME", cfgDir.toUtf8());
+        qputenv("XDG_CACHE_HOME", cacheDir.toUtf8());
+        qputenv("XDG_STATE_HOME", stateDir.toUtf8());
+        qputenv("XDG_DATA_HOME", dataDir.toUtf8());
+    }
+
+    void cleanupTestCase() {
+        auto restoreEnv = [](const char* name, bool had, const QByteArray& prev) {
+            if (had) {
+                qputenv(name, prev);
+            } else {
+                qunsetenv(name);
+            }
+        };
+        restoreEnv("XDG_CONFIG_HOME", m_hadConfigHome, m_prevConfigHome);
+        restoreEnv("XDG_CACHE_HOME", m_hadCacheHome, m_prevCacheHome);
+        restoreEnv("XDG_STATE_HOME", m_hadStateHome, m_prevStateHome);
+        restoreEnv("XDG_DATA_HOME", m_hadDataHome, m_prevDataHome);
+    }
+
     void mkpathAndAtomicSaveRoundTrip() {
         QTemporaryDir root;
         QVERIFY(root.isValid());
@@ -509,6 +560,290 @@ private slots:
             decoder.setForceInvalidDecoderForTesting(false);
             decoder.clearDecoderFallbackFlag();
             QVERIFY(!decoder.hadDecoderFallback());
+        }
+    }
+
+    void qtTextDecoderExhaustiveCarryoverAndMalformedEdgeCases() {
+        QtTextDecoder decoder;
+
+        // Unknown EncodingId fallback returns "UTF-8".
+        QCOMPARE(
+            QString::fromLatin1(QtTextDecoder::icuNameForEncoding(static_cast<EncodingId>(255))),
+            QStringLiteral("UTF-8"));
+
+        // Empty input with and without offset map.
+        {
+            DecodeState st;
+            std::string out = "stale";
+            std::vector<std::uint32_t> map = {99U};
+            QVERIFY(qlogg::core::isOk(
+                decoder.decodeChunkToUtf8(EncodingId::Utf8, {}, true, st, out, nullptr)));
+            QVERIFY(out.empty());
+            QCOMPARE(st.carryoverLen, std::uint8_t{0});
+
+            QVERIFY(qlogg::core::isOk(
+                decoder.decodeChunkToUtf8(EncodingId::Utf8, {}, false, st, out, &map)));
+            QVERIFY(out.empty());
+            QCOMPARE(map, (std::vector<std::uint32_t>{0U}));
+        }
+
+        // Bulk decode (utf8ToRawOffsetMap == nullptr) across all 10 encodings + non-final.
+        {
+            auto checkBulk = [&](EncodingId enc, std::initializer_list<unsigned int> bytes,
+                                 bool isFinal, const std::string& expected) {
+                const auto raw = toBytes(bytes);
+                DecodeState st;
+                std::string out;
+                QVERIFY(qlogg::core::isOk(
+                    decoder.decodeChunkToUtf8(enc, raw, isFinal, st, out, nullptr)));
+                QCOMPARE(out, expected);
+            };
+            checkBulk(EncodingId::Utf8, {0x48, 0xC3, 0xA9}, true, "H\xC3\xA9");
+            checkBulk(EncodingId::Utf16Le, {0x41, 0x00}, true, "A");
+            checkBulk(EncodingId::Utf16Be, {0x00, 0x42}, false, "B");
+            checkBulk(EncodingId::Utf32Le, {0x43, 0x00, 0x00, 0x00}, true, "C");
+            checkBulk(EncodingId::Utf32Be, {0x00, 0x00, 0x00, 0x44}, false, "D");
+            checkBulk(EncodingId::Iso8859_1, {0x63, 0xE9}, false, "c\xC3\xA9");
+            checkBulk(EncodingId::Windows1252, {0x80, 0x93}, false, "\xE2\x82\xAC\xE2\x80\x9C");
+            checkBulk(EncodingId::ShiftJis, {0x82, 0xA0}, true, "\xE3\x81\x82");
+            checkBulk(EncodingId::Gb18030, {0xD6, 0xD0}, true, "\xE4\xB8\xAD");
+            checkBulk(EncodingId::EucKr, {0xB0, 0xA1}, true, "\xEA\xB0\x80");
+        }
+
+        // UTF-8 trailing incomplete carryover across every 2/3/4-byte lead & invalid branch.
+        {
+            auto checkUtf8Carry = [&](std::initializer_list<unsigned int> c1Bytes,
+                                      std::uint8_t expectedCarry,
+                                      std::initializer_list<unsigned int> c2Bytes,
+                                      const std::string& expectedOut2) {
+                const auto c1 = toBytes(c1Bytes);
+                const auto c2 = toBytes(c2Bytes);
+                DecodeState st;
+                std::string out1;
+                std::string out2;
+                QVERIFY(qlogg::core::isOk(
+                    decoder.decodeChunkToUtf8(EncodingId::Utf8, c1, false, st, out1, nullptr)));
+                QCOMPARE(st.carryoverLen, expectedCarry);
+                if (!c2.empty() || expectedCarry > 0U) {
+                    QVERIFY(qlogg::core::isOk(
+                        decoder.decodeChunkToUtf8(EncodingId::Utf8, c2, true, st, out2, nullptr)));
+                    if (!expectedOut2.empty()) {
+                        QCOMPARE(out2, expectedOut2);
+                    }
+                    QCOMPARE(st.carryoverLen, std::uint8_t{0});
+                }
+            };
+
+            // Pure ASCII, all-continuation bytes, invalid lead byte, complete 2/3/4-byte chars
+            checkUtf8Carry({0x41, 0x42}, 0U, {}, "");
+            checkUtf8Carry({0x80, 0x80}, 0U, {}, "");
+            checkUtf8Carry({0xFF}, 0U, {}, "");
+            checkUtf8Carry({0xC3, 0xA9}, 0U, {}, "");
+            checkUtf8Carry({0xE2, 0x82, 0xAC}, 0U, {}, "");
+            checkUtf8Carry({0xF0, 0x9F, 0x98, 0x80}, 0U, {}, "");
+
+            // 2-byte split + empty final chunk flushing carryover
+            checkUtf8Carry({0x41, 0xC3}, 1U, {0xA9}, "\xC3\xA9");
+            checkUtf8Carry({0xC3}, 1U, {}, "");
+
+            // 3-byte splits: lead alone, E0 valid/invalid, ED valid/invalid, E2 valid
+            checkUtf8Carry({0xE2}, 1U, {0x82, 0xAC}, "\xE2\x82\xAC");
+            checkUtf8Carry({0xE0, 0xA0}, 2U, {0x80}, "\xE0\xA0\x80");
+            checkUtf8Carry({0xE0, 0x80}, 0U, {}, "");
+            checkUtf8Carry({0xED, 0x9F}, 2U, {0xBF}, "\xED\x9F\xBF");
+            checkUtf8Carry({0xED, 0xA0}, 0U, {}, "");
+            checkUtf8Carry({0xE2, 0x82}, 2U, {0xAC}, "\xE2\x82\xAC");
+
+            // 4-byte splits: lead alone, F0 valid(2,3)/invalid, F4 valid/invalid, F1 valid
+            checkUtf8Carry({0xF0}, 1U, {0x9F, 0x98, 0x80}, "\xF0\x9F\x98\x80");
+            checkUtf8Carry({0xF0, 0x90}, 2U, {0x80, 0x80}, "\xF0\x90\x80\x80");
+            checkUtf8Carry({0xF0, 0x90, 0x80}, 3U, {0x80}, "\xF0\x90\x80\x80");
+            checkUtf8Carry({0xF0, 0x80}, 0U, {}, "");
+            checkUtf8Carry({0xF4, 0x8F}, 2U, {0xBF, 0xBF}, "\xF4\x8F\xBF\xBF");
+            checkUtf8Carry({0xF4, 0x90}, 0U, {}, "");
+            checkUtf8Carry({0xF1, 0x80, 0x80}, 3U, {0x80}, "\xF1\x80\x80\x80");
+        }
+
+        // UTF-8 with utf8ToRawOffsetMap != nullptr: all valid & invalid nextSequenceLength paths.
+        {
+            const auto validUtf8 = toBytes({
+                0x41,                   // 'A' (1 B)
+                0xC3, 0xA9,             // 'é' (2 B)
+                0xE0, 0xA0, 0x80,       // U+0800 (3 B, E0)
+                0xE2, 0x82, 0xAC,       // '€' (3 B, E2)
+                0xED, 0x9F, 0xBF,       // U+D7FF (3 B, ED)
+                0xF0, 0x90, 0x80, 0x80, // U+10000 (4 B, F0)
+                0xF1, 0x80, 0x80, 0x80, // U+40000 (4 B, F1)
+                0xF4, 0x8F, 0xBF, 0xBF, // U+10FFFF (4 B, F4)
+            });
+            DecodeState st;
+            std::string out;
+            std::vector<std::uint32_t> map;
+            QVERIFY(qlogg::core::isOk(
+                decoder.decodeChunkToUtf8(EncodingId::Utf8, validUtf8, true, st, out, &map)));
+            QCOMPARE(out.size(), validUtf8.size());
+            QCOMPARE(map.size(), out.size() + 1U);
+            QCOMPARE(map.back(), static_cast<std::uint32_t>(validUtf8.size()));
+
+            // Malformed and truncated UTF-8 sequences trigger every error/short-seq branch.
+            const std::vector<std::vector<std::byte>> malformedSamples = {
+                toBytes({0xC3, 0x20}),             // bad 2-byte continuation
+                toBytes({0xC3}),                   // truncated 2-byte
+                toBytes({0xE0, 0x80, 0x80}),       // overlong E0
+                toBytes({0xED, 0xA0, 0x80}),       // UTF-8 surrogate ED
+                toBytes({0xE2, 0x82}),             // truncated 3-byte after valid b1
+                toBytes({0xE2, 0x82, 0x20}),       // bad 3rd byte
+                toBytes({0xE2}),                   // truncated 1-byte E2
+                toBytes({0xF0, 0x80, 0x80, 0x80}), // overlong F0
+                toBytes({0xF4, 0x90, 0x80, 0x80}), // > U+10FFFF
+                toBytes({0xF0, 0x90}),             // truncated 4-byte at 2 bytes
+                toBytes({0xF0, 0x90, 0x80}),       // truncated 4-byte at 3 bytes
+                toBytes({0xF0, 0x90, 0x80, 0x20}), // bad 4th byte
+                toBytes({0xF0}),                   // truncated 1-byte F0
+                toBytes({0xFF, 0x80}),             // invalid lead & stray continuation
+            };
+            for (const auto& sample : malformedSamples) {
+                DecodeState mst;
+                std::string mout;
+                std::vector<std::uint32_t> mmap;
+                QVERIFY(qlogg::core::isOk(
+                    decoder.decodeChunkToUtf8(EncodingId::Utf8, sample, true, mst, mout, &mmap)));
+                QVERIFY(!mout.empty());
+                QCOMPARE(mmap.size(), mout.size() + 1U);
+                QCOMPARE(mmap.back(), static_cast<std::uint32_t>(sample.size()));
+            }
+        }
+
+        // UTF-16BE split surrogate, UTF-16BE odd byte, UTF-16LE lone high surrogate & odd final.
+        {
+            const auto be1 = toBytes({0x00, 0x41, 0xD8, 0x3D, 0xDE});
+            const auto be2 = toBytes({0x00});
+            DecodeState st;
+            std::string out1;
+            std::string out2;
+            std::vector<std::uint32_t> map2;
+            QVERIFY(qlogg::core::isOk(
+                decoder.decodeChunkToUtf8(EncodingId::Utf16Be, be1, false, st, out1, nullptr)));
+            QCOMPARE(out1, std::string("A"));
+            QCOMPARE(st.carryoverLen, std::uint8_t{3});
+            QVERIFY(qlogg::core::isOk(
+                decoder.decodeChunkToUtf8(EncodingId::Utf16Be, be2, true, st, out2, &map2)));
+            QCOMPARE(out2, std::string("\xF0\x9F\x98\x80"));
+
+            // UTF-16BE odd 1-byte carryover
+            st = DecodeState{};
+            QVERIFY(qlogg::core::isOk(decoder.decodeChunkToUtf8(
+                EncodingId::Utf16Be, toBytes({0x00}), false, st, out1, nullptr)));
+            QCOMPARE(st.carryoverLen, std::uint8_t{1});
+            QVERIFY(qlogg::core::isOk(decoder.decodeChunkToUtf8(
+                EncodingId::Utf16Be, toBytes({0x42}), true, st, out2, &map2)));
+            QCOMPARE(out2, std::string("B"));
+
+            // UTF-16LE lone high surrogate + trailing odd byte on final chunk with map
+            st = DecodeState{};
+            const auto leOdd = toBytes({0x3D, 0xD8, 0x41, 0x00, 0x42});
+            QVERIFY(qlogg::core::isOk(
+                decoder.decodeChunkToUtf8(EncodingId::Utf16Le, leOdd, true, st, out1, &map2)));
+            QVERIFY(out1.find('A') != std::string::npos);
+            QCOMPARE(map2.size(), out1.size() + 1U);
+
+            // UTF-32BE carryover + UTF-32LE partial trailing bytes on final chunk with map
+            st = DecodeState{};
+            QVERIFY(qlogg::core::isOk(decoder.decodeChunkToUtf8(
+                EncodingId::Utf32Be, toBytes({0x00, 0x00, 0x00}), false, st, out1, nullptr)));
+            QCOMPARE(st.carryoverLen, std::uint8_t{3});
+            QVERIFY(qlogg::core::isOk(decoder.decodeChunkToUtf8(
+                EncodingId::Utf32Be, toBytes({0x5A}), true, st, out2, &map2)));
+            QCOMPARE(out2, std::string("Z"));
+
+            st = DecodeState{};
+            QVERIFY(qlogg::core::isOk(decoder.decodeChunkToUtf8(
+                EncodingId::Utf32Le, toBytes({0x41, 0x00}), true, st, out1, &map2)));
+            QCOMPARE(map2.size(), out1.size() + 1U);
+        }
+
+        // Shift_JIS edge cases: resync < 0x40, 0xE0..0xFC lead, bad trail, katakana, 0x5C/0x7E.
+        {
+            DecodeState st;
+            std::string out1;
+            std::string out2;
+            std::vector<std::uint32_t> map;
+            const auto sj1 = toBytes({0x20, 0x82, 0xA0, 0x82, 0x7F, 0xB1, 0xE0});
+            QVERIFY(qlogg::core::isOk(
+                decoder.decodeChunkToUtf8(EncodingId::ShiftJis, sj1, false, st, out1, nullptr)));
+            QCOMPARE(st.carryoverLen, std::uint8_t{1});
+            QVERIFY(qlogg::core::isOk(decoder.decodeChunkToUtf8(
+                EncodingId::ShiftJis, toBytes({0x40}), true, st, out2, &map)));
+            QCOMPARE(map.size(), out2.size() + 1U);
+
+            // Offset map: 0x5C, 0x7E, valid 0xE0 0x40, invalid 0x82 0x20, 0xB1, lone 0x82
+            st = DecodeState{};
+            const auto sjMap = toBytes({0x5C, 0x7E, 0xE0, 0x40, 0x82, 0x20, 0xB1, 0x82});
+            QVERIFY(qlogg::core::isOk(
+                decoder.decodeChunkToUtf8(EncodingId::ShiftJis, sjMap, true, st, out1, &map)));
+            QCOMPARE(map.size(), out1.size() + 1U);
+            QCOMPARE(map.back(), static_cast<std::uint32_t>(sjMap.size()));
+        }
+
+        // GB18030 edge cases: resync < 0x30, ASCII, 1/2/3-byte carry, full 4-byte, invalid bytes.
+        {
+            DecodeState st;
+            std::string out1;
+            std::string out2;
+            std::vector<std::uint32_t> map;
+
+            // 1-byte trailing lead
+            const auto gb1 = toBytes({0x20, 0x41, 0xD6, 0xD0, 0x90, 0x30, 0x81, 0x30, 0x81});
+            QVERIFY(qlogg::core::isOk(
+                decoder.decodeChunkToUtf8(EncodingId::Gb18030, gb1, false, st, out1, nullptr)));
+            QCOMPARE(st.carryoverLen, std::uint8_t{1});
+            QVERIFY(qlogg::core::isOk(decoder.decodeChunkToUtf8(
+                EncodingId::Gb18030, toBytes({0x40}), true, st, out2, &map)));
+            QCOMPARE(map.size(), out2.size() + 1U);
+
+            // 3-byte trailing 4-byte sequence
+            st = DecodeState{};
+            const auto gb3 = toBytes({0x90, 0x30, 0x81});
+            QVERIFY(qlogg::core::isOk(
+                decoder.decodeChunkToUtf8(EncodingId::Gb18030, gb3, false, st, out1, nullptr)));
+            QCOMPARE(st.carryoverLen, std::uint8_t{3});
+            QVERIFY(qlogg::core::isOk(decoder.decodeChunkToUtf8(
+                EncodingId::Gb18030, toBytes({0x30}), true, st, out2, &map)));
+            QCOMPARE(out2, std::string("\xF0\x90\x80\x80"));
+
+            // Invalid GB18030 sequences (all bytes >= 0x30 so resync scans them all)
+            st = DecodeState{};
+            const auto gbInvalid =
+                toBytes({0x90, 0x3A, 0x90, 0x30, 0x40, 0x90, 0x30, 0x81, 0x40, 0xFF});
+            QVERIFY(qlogg::core::isOk(decoder.decodeChunkToUtf8(EncodingId::Gb18030, gbInvalid,
+                                                                false, st, out1, nullptr)));
+            QCOMPARE(st.carryoverLen, std::uint8_t{0});
+
+            st = DecodeState{};
+            const auto gbMap = toBytes({0x41, 0x81, 0x40, 0x90, 0x30, 0x81, 0x30, 0x81, 0x20, 0x90,
+                                        0x30, 0x20, 0x30, 0x81});
+            QVERIFY(qlogg::core::isOk(
+                decoder.decodeChunkToUtf8(EncodingId::Gb18030, gbMap, true, st, out1, &map)));
+            QCOMPARE(map.size(), out1.size() + 1U);
+            QCOMPARE(map.back(), static_cast<std::uint32_t>(gbMap.size()));
+        }
+
+        // EUC-KR edge cases: valid 2-byte, invalid 2nd byte, non-lead 0x80, lone lead.
+        {
+            DecodeState st;
+            std::string out1;
+            std::vector<std::uint32_t> map;
+            const auto ekNonFinal = toBytes({0x41, 0xB0, 0xA1, 0xB0, 0x80, 0x80});
+            QVERIFY(qlogg::core::isOk(decoder.decodeChunkToUtf8(EncodingId::EucKr, ekNonFinal,
+                                                                false, st, out1, nullptr)));
+            QCOMPARE(st.carryoverLen, std::uint8_t{0});
+
+            st = DecodeState{};
+            const auto ekMap = toBytes({0x41, 0xB0, 0xA1, 0xB0, 0x20, 0xB0});
+            QVERIFY(qlogg::core::isOk(
+                decoder.decodeChunkToUtf8(EncodingId::EucKr, ekMap, true, st, out1, &map)));
+            QCOMPARE(map.size(), out1.size() + 1U);
+            QCOMPARE(map.back(), static_cast<std::uint32_t>(ekMap.size()));
         }
     }
 };

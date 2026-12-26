@@ -541,6 +541,46 @@ private slots:
         QCOMPARE(coordinator.latestMatchSet()->lineAtDisplayRow(0, false),
                  std::optional<LineNumber>(1));
     }
+
+    void edgeCasesAndCharsetAliases() {
+        // Oversized (> 64 KiB) sample truncates cleanly to kEncodingSampleBytes.
+        std::vector<std::byte> huge(kEncodingSampleBytes + 1024U, std::byte{'A'});
+        huge[0] = std::byte{0xEF};
+        huge[1] = std::byte{0xBB};
+        huge[2] = std::byte{0xBF};
+        huge[100] = std::byte{'\n'};
+        QCOMPARE(detectEncoding(huge).encoding, EncodingId::Utf8);
+        QCOMPARE(detectEncoding(huge).lineEnding, LineEndingMode::Lf);
+
+        // Single-byte sample (< 2 bytes) skips NUL-parity heuristic and falls back.
+        const std::vector<std::byte> oneByte = {std::byte{0x41}};
+        QCOMPARE(detectEncoding(oneByte, EncodingId::Iso8859_1).encoding, EncodingId::Iso8859_1);
+        QCOMPARE(classifyLineEndingMode(oneByte, FramingClass::Utf16Le), LineEndingMode::Lf);
+        QCOMPARE(classifyLineEndingMode(oneByte, FramingClass::Utf32Be), LineEndingMode::Lf);
+
+        // Whitespace-padded, mixed-case, and over-length (> 32 chars) charset tokens.
+        QCOMPARE(encodingFromCharsetName("  utf-8\t\r\n"),
+                 std::optional<EncodingId>(EncodingId::Utf8));
+        QCOMPARE(encodingFromCharsetName("utf16le"),
+                 std::optional<EncodingId>(EncodingId::Utf16Le));
+        QCOMPARE(encodingFromCharsetName("utf-16be"),
+                 std::optional<EncodingId>(EncodingId::Utf16Be));
+        QCOMPARE(encodingFromCharsetName("utf32le"),
+                 std::optional<EncodingId>(EncodingId::Utf32Le));
+        QCOMPARE(encodingFromCharsetName("utf-32be"),
+                 std::optional<EncodingId>(EncodingId::Utf32Be));
+        QCOMPARE(encodingFromCharsetName("latin1"),
+                 std::optional<EncodingId>(EncodingId::Iso8859_1));
+        QCOMPARE(encodingFromCharsetName("cp1252"),
+                 std::optional<EncodingId>(EncodingId::Windows1252));
+        QCOMPARE(encodingFromCharsetName("sjis"), std::optional<EncodingId>(EncodingId::ShiftJis));
+        QCOMPARE(encodingFromCharsetName("gbk"), std::optional<EncodingId>(EncodingId::Gb18030));
+        QCOMPARE(encodingFromCharsetName("cp949"), std::optional<EncodingId>(EncodingId::EucKr));
+        QVERIFY(!encodingFromCharsetName("US-ASCII").has_value());
+        QVERIFY(
+            !encodingFromCharsetName("THIS-CHARSET-NAME-IS-WAY-TOO-LONG-TO-FIT-32").has_value());
+        QVERIFY(!encodingFromCharsetName("   \t  ").has_value());
+    }
 };
 
 QTEST_GUILESS_MAIN(EncodingDetectorTest)
