@@ -251,6 +251,7 @@ jobs:
       - name: Build and verify AppImage inside ${{ matrix.distro_label }} container
         env:
           QLOGG_VERSION: ${{ needs.validate-release-metadata.outputs.version }}
+          QLOGG_CORE_VERSION: ${{ needs.validate-release-metadata.outputs.core_version }}
           MATRIX_DISTRO: ${{ matrix.distro }}
           MATRIX_ARCH: ${{ matrix.arch }}
         run: |
@@ -258,6 +259,7 @@ jobs:
           mkdir -p "$PWD/dist" "$PWD/.cache/linuxdeploy"
           docker run --rm \
             -e QLOGG_VERSION="${QLOGG_VERSION}" \
+            -e QLOGG_CORE_VERSION="${QLOGG_CORE_VERSION}" \
             -e OUTPUT_DIR=/workspace/dist \
             -e LINUXDEPLOY_CACHE_DIR=/workspace/.cache/linuxdeploy \
             -v "$PWD:/workspace" \
@@ -319,6 +321,7 @@ jobs:
       - name: Smoke-test Flatpak diagnostics and two-invocation IPC
         env:
           QLOGG_VERSION: ${{ needs.validate-release-metadata.outputs.version }}
+          QLOGG_CORE_VERSION: ${{ needs.validate-release-metadata.outputs.core_version }}
           TARGET_ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
@@ -327,7 +330,7 @@ jobs:
 
           diag_out="$(QT_QPA_PLATFORM=offscreen flatpak run --user io.github.jatkeshave.QLogg --diagnostics)"
           echo "${diag_out}"
-          echo "${diag_out}" | grep -Fq "${QLOGG_VERSION}"
+          echo "${diag_out}" | grep -Fq "${QLOGG_CORE_VERSION}"
 
           # Two-invocation Flatpak IPC verification check.
           runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"

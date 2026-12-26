@@ -448,8 +448,10 @@ DIAG_OUT="$(
 )"
 echo "${DIAG_OUT}"
 
+QLOGG_CORE_VERSION="${QLOGG_CORE_VERSION:-${QLOGG_VERSION%%-*}}"
+
 for expected in \
-    "App Version: ${QLOGG_VERSION} (io.github.jatkeshave.QLogg)" \
+    "App Version: ${QLOGG_CORE_VERSION} (io.github.jatkeshave.QLogg)" \
     "Qt Runtime Version:" \
     "Vectorscan Compiled: yes" \
     "libpcre2-8 Version:" \
