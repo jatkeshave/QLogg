@@ -10,9 +10,12 @@ body:
     attributes:
       value: |
         Before proposing a feature, please confirm it does not conflict with QLogg's
-        v1 non-goals (in-place editing, remote fetching, user scripting/plugins,
-        Windows/macOS builds, Protobuf/FlatBuffers binary schemas, nested/encrypted
-        archives, seekable compressed indexing, or Qt 6.9–6.12-only modules).
+        v0.1 scope (read-only viewer, offline/portal-only sandbox, Linux only —
+        macOS is not supported in v0.1 and is tracked on `ROADMAP.md`, and no
+        in-place editing, remote fetching, user scripting/plugins,
+        Protobuf/FlatBuffers binary schemas, nested/encrypted archives, seekable
+        compressed indexing, or Qt 6.9–6.12-only modules). See `CONTRIBUTING.md`
+        and `ROADMAP.md` for details.
 
   - type: textarea
     id: problem
@@ -39,5 +42,5 @@ body:
           required: true
         - label: Fits within the Qt 6.8 API ceiling (no Qt 6.9–6.12-only modules)
           required: true
-        - label: Not listed under v1 Non-Goals in `docs/designs/qlogg.md`
+        - label: Aligned with `ROADMAP.md` and `CONTRIBUTING.md` (no out-of-scope v0.1 non-goals)
           required: true

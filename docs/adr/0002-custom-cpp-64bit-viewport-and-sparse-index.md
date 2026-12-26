@@ -6,7 +6,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-20
 - **Author:** Keshav Jat (`jatkeshave`)
-- **Related Spec:** [docs/designs/qlogg.md](../designs/qlogg.md) (Technical Plan §3, §5.1; Alternatives C & D)
+- **Area:** Viewport Rendering & Sparse Line Indexing
 
 ## Context
 
@@ -31,7 +31,7 @@ Standard Qt Quick views and dense line-offset tables fail at these scales:
    - Starts on `QQuickPaintedItem` using direct visible-row `QPainter` rendering
      with decoupled QML child overlays for selection, cursor, and gutter markers
      so dynamic pointer/cursor updates do not re-upload text textures.
-   - **Renderer gate (Phase 1 `bench_4gb_log --scroll-bench`):** Measures 300
+   - **Renderer gate (`bench_4gb_log --scroll-bench`):** Measures 300
      scripted scroll frames at `1920x1080` (`1×` DPR) and `3840x2160` (`2×` DPR).
      Adds a scroll-blit cache only if `12.0 ms < p95 <= 16.6 ms`; upgrades to
      `QQuickItem::updatePaintNode()` if `p95 > 16.6 ms` or `p99 > 22.0 ms`.

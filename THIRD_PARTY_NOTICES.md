@@ -6,7 +6,7 @@ licensed under `Apache-2.0`).
 
 > **Note on Checksums:** Source-archive SHA-256 digests marked `TODO(verify-sha256)`
 > below must be populated and verified against official upstream release tarballs
-> when locking packaging digests online (Phase 0/4 release preparation). No
+> when locking packaging digests online (during release packaging). No
 > placeholder or unverified digests are fabricated in this file.
 
 ---

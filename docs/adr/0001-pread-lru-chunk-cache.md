@@ -6,7 +6,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-20
 - **Author:** Keshav Jat (`jatkeshave`)
-- **Related Spec:** [docs/designs/qlogg.md](../designs/qlogg.md) (Technical Plan §2, Alternative A)
+- **Area:** Core I/O & Chunk Cache
 
 ## Context
 

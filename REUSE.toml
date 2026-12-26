@@ -28,7 +28,7 @@ precedence = "override"
 SPDX-FileCopyrightText = "Google LLC (Material Symbols)"
 SPDX-License-Identifier = "Apache-2.0"
 
-# Test fixtures (synthetic JSON data, introduced in Phase 3).
+# Test fixtures (synthetic JSON data).
 [[annotations]]
 path = "tests/fixtures/*.json"
 precedence = "override"

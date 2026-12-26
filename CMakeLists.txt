@@ -9,6 +9,13 @@ project(QLogg
     LANGUAGES CXX
 )
 
+if(APPLE)
+    message(FATAL_ERROR
+        "macOS is not supported at this moment (Linux only in v0.1.x). "
+        "See ROADMAP.md and README.md#roadmap for planned macOS support."
+    )
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -20,7 +27,7 @@ option(QLOGG_BUILD_TESTS "Build QLogg automated tests" ON)
 option(QLOGG_BUILD_BENCHMARKS "Build QLogg benchmark executables" ON)
 option(QLOGG_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" ON)
 
-# Collect required Qt 6.8 components based on which project phases exist.
+# Collect required Qt 6.8 components for enabled components.
 set(_qlogg_qt_components Core)
 if(EXISTS "${CMAKE_SOURCE_DIR}/src/app/CMakeLists.txt")
     list(APPEND _qlogg_qt_components
@@ -181,7 +188,7 @@ install(TARGETS qlogg
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
 )
 
-# Configure and install Freedesktop integration files when Phase 4 assets exist.
+# Configure and install Freedesktop integration files when present.
 set(_desktop_in "${CMAKE_SOURCE_DIR}/packaging/linux/io.github.jatkeshave.QLogg.desktop.in")
 if(EXISTS "${_desktop_in}")
     # Both host/AppImage and Flatpak source desktop files must use standard

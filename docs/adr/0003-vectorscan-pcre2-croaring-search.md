@@ -6,7 +6,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-20
 - **Author:** Keshav Jat (`jatkeshave`)
-- **Related Spec:** [docs/designs/qlogg.md](../designs/qlogg.md) (Technical Plan §4; Alternatives E, F, I)
+- **Area:** Regex Search & Match Storage
 
 ## Context
 

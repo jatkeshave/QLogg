@@ -3,7 +3,7 @@
 
 ## Summary
 
-<!-- Briefly describe the change and the delivery phase (Phase 0–4) or issue it addresses. -->
+<!-- Briefly describe the change and the issue it addresses. -->
 
 ## Type of Change
 
@@ -22,4 +22,4 @@
 - [ ] Formatting & linting pass (`clang-format-18`, `cmake-lint`, `qmllint` / `scripts/check-qmlformat.sh` if QML changed).
 - [ ] Unit/integration/QML tests added or updated; ASan/UBSan and TSan suites pass.
 - [ ] Relevant ADR under `docs/adr/` added or updated if architectural contracts changed.
-- [ ] `.agents/`, `skills-lock.json`, and `docs/designs/qlogg.md` are untouched.
+- [ ] `.agents/` and `skills-lock.json` are untouched.
