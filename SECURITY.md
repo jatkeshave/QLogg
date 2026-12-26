@@ -76,3 +76,25 @@ disclosure.
 - XML formatter: `<= 512` nesting depth, `<= 256` attributes per element,
   `QXmlStreamReader::setEntityExpansionLimit(2)` (`2` `QChar`s per entity), and
   rejection of custom `DOCTYPE` and non-predefined entity references.
+
+### Build and Release Supply-Chain Security
+
+- **Hardened GitHub Actions:** All workflows set top-level `permissions: {}`
+  with job-level least privilege, disable Git credential persistence
+  (`persist-credentials: false`), bind dynamic inputs through `env:`, and pin
+  every Action to a full 40-character commit SHA (and container actions to
+  `@sha256:` digests).
+- **Verified build inputs:** Downloaded build tools (`actionlint`, `CRoaring`,
+  `linuxdeploy`, `linuxdeploy-plugin-qt`), Dockerfile source dependencies, and
+  the LLVM 18 APT signing key (`signed-by=`) are verified against pinned
+  SHA-256 digests. Continuous C/C++ analysis runs via CodeQL Action v4
+  (`security-extended,security-and-quality`).
+- **Release integrity and SLSA provenance:** Release workflows create draft
+  releases (`--draft`) on protected `v*` tags, verify `origin/master` ancestry
+  for stable releases, publish `SHA256SUMS`, and attach SLSA Build Provenance
+  Attestations (`actions/attest-build-provenance`) to all `.AppImage`,
+  `.flatpak`, and `SHA256SUMS` assets.
+
+For workflow details and verification commands, see
+[docs/CI_CD.md](docs/CI_CD.md#supply-chain-security-model) and
+[docs/RELEASING.md](docs/RELEASING.md#verifying-downloaded-artifacts).

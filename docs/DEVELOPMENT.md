@@ -111,7 +111,8 @@ On **Ubuntu 22.04 LTS**, `apt` ships older versions of `CRoaring`,
 [packaging/appimage/Dockerfile.ubuntu2404](../packaging/appimage/Dockerfile.ubuntu2404)
 (`aarch64`) for the pinned source builds (`pcre2-10.44`, `boost 1.86.0`,
 `ragel 6.10`, `vectorscan 5.4.11`, `CRoaring v4.2.1`, `uchardet v0.0.8`) and
-`aqtinstall` Qt 6.8.3 LTS setup.
+`aqtinstall` Qt 6.8.3 LTS setup. Prebuilt images for these Dockerfiles are
+published to GHCR; see [CI/CD Architecture](CI_CD.md#toolchain-containers-and-caching-strategy).
 
 ### Configure, Build, and Test
 
@@ -140,6 +141,8 @@ targets (`cmake --install`) keep `$ORIGIN`-relative RPATH via
 
 ## Related Docs
 
+- [CI/CD Architecture](CI_CD.md)
+- [Release Process](RELEASING.md)
 - [Contributing & Pre-Commit Checks](../CONTRIBUTING.md)
 - [Profiling Guide](PROFILING.md)
 - [Architecture Decision Records](adr/)
