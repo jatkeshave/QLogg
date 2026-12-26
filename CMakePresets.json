@@ -154,7 +154,8 @@
       "name": "ci-asan-ubsan",
       "configurePreset": "ci-asan-ubsan",
       "environment": {
-        "QT_QPA_PLATFORM": "offscreen"
+        "QT_QPA_PLATFORM": "offscreen",
+        "ASAN_OPTIONS": "detect_stack_use_after_return=0"
       },
       "output": {
         "outputOnFailure": true

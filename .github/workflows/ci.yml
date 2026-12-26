@@ -199,7 +199,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cppcheck
-          mkdir -p build/ci-release
           mapfile -d "" -t cpp_files < <(find src -type f -name "*.cpp" -print0 | sort -z)
           if [ "${#cpp_files[@]}" -gt 0 ]; then
             cppcheck \
@@ -215,7 +214,7 @@ jobs:
               -q \
               --xml \
               --xml-version=2 \
-              --output-file=build/ci-release/cppcheck.xml \
+              --output-file="$RUNNER_TEMP/cppcheck.xml" \
               "${cpp_files[@]}"
           else
             echo "No C++ source files found under src/; skipping cppcheck."
@@ -224,13 +223,14 @@ jobs:
       - name: Record cppcheck summary
         if: always()
         run: |
-          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 - "$RUNNER_TEMP/cppcheck.xml" <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import sys
           import xml.etree.ElementTree as ET
           from pathlib import Path
 
           print("### Static Analysis Summary (`cppcheck`)")
           print("")
-          report = Path("build/ci-release/cppcheck.xml")
+          report = Path(sys.argv[1])
           if not report.is_file():
               print("`cppcheck.xml` was not generated (step skipped or exited before cppcheck ran).")
           else:

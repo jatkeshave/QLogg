@@ -75,6 +75,7 @@ modules:
     builddir: true
     config-opts:
       - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_INSTALL_LIBDIR=lib
       - -DCMAKE_POLICY_VERSION_MINIMUM=3.5
       - -DBOOST_ROOT=/app
       - -DBUILD_STATIC_LIBS=ON
@@ -110,6 +111,7 @@ modules:
     builddir: true
     config-opts:
       - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_INSTALL_LIBDIR=lib
       - -DCMAKE_POLICY_VERSION_MINIMUM=3.5
       - -DENABLE_ROARING_TESTS=OFF
       - -DBUILD_SHARED_LIBS=OFF
@@ -131,6 +133,7 @@ modules:
     builddir: true
     config-opts:
       - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_INSTALL_LIBDIR=lib
       - -DCMAKE_POLICY_VERSION_MINIMUM=3.5
       - -DBUILD_SHARED_LIBS=ON
       - -DBUILD_BINARY=OFF
