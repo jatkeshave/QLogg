@@ -12,7 +12,8 @@ if [ "${QLOGG_SKIP_BUILD_TEST:-0}" = "1" ]; then
     exit 0
 fi
 
-repo_root="$(git rev-parse --show-toplevel)"
+script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
+repo_root="$(CDPATH='' cd -- "${script_dir}/.." && pwd)"
 cd "$repo_root"
 
 resolve_preset() {

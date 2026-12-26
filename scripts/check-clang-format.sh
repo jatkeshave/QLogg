@@ -6,7 +6,8 @@
 
 set -euo pipefail
 
-repo_root="$(git rev-parse --show-toplevel)"
+script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
+repo_root="$(CDPATH='' cd -- "${script_dir}/.." && pwd)"
 cd "$repo_root"
 
 if command -v clang-format-18 >/dev/null 2>&1; then
