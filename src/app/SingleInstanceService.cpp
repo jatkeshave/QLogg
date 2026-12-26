@@ -13,11 +13,16 @@
 #include <QJsonObject>
 #include <QLocalSocket>
 #include <QStandardPaths>
+#include <QThread>
 #include <QtEndian>
 
+#include <cerrno>
 #include <cstring>
+#include <fcntl.h>
 #include <filesystem>
+#include <sys/file.h>
 #include <system_error>
+#include <unistd.h>
 
 namespace qlogg::app {
 
@@ -115,55 +120,103 @@ bool SingleInstanceService::startListening() {
         return false;
     }
 
+    const QByteArray lockPath = QFile::encodeName(m_socketPath + QStringLiteral(".lock"));
+    int fd = -1;
+    do {
+        fd = ::open(lockPath.constData(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) {
+        const int openErr = errno;
+        qCWarning(lcUi) << "Failed to open IPC lock file:" << lockPath << "errno=" << openErr;
+        return false;
+    }
+
+    int rc = 0;
+    do {
+        rc = ::flock(fd, LOCK_EX | LOCK_NB);
+    } while (rc < 0 && errno == EINTR);
+    if (rc < 0) {
+        const int lockErr = errno;
+        if (lockErr == EWOULDBLOCK || lockErr == EAGAIN) {
+            qCInfo(lcUi) << "Active primary instance already holds IPC lock for" << m_socketPath;
+        } else {
+            qCWarning(lcUi) << "Failed to lock IPC lock file:" << lockPath << "errno=" << lockErr;
+        }
+        ::close(fd);
+        return false;
+    }
+    m_lockFd = fd;
+
+    if (QFileInfo::exists(m_socketPath)) {
+        if (probeActiveServer()) {
+            qCInfo(lcUi) << "Active primary instance already listening on" << m_socketPath;
+            ::close(m_lockFd);
+            m_lockFd = -1;
+            return false;
+        }
+        qCInfo(lcUi) << "Removing stale IPC socket at" << m_socketPath;
+        QLocalServer::removeServer(m_socketPath);
+    }
+
     m_server = std::make_unique<QLocalServer>();
     m_server->setSocketOptions(QLocalServer::UserAccessOption);
     connect(m_server.get(), &QLocalServer::newConnection, this,
             &SingleInstanceService::onNewConnection);
 
-    for (int attempt = 0; attempt < 2; ++attempt) {
-        if (m_server->listen(m_socketPath)) {
-            m_isListening = true;
-            qCInfo(lcUi) << "Single-instance IPC listening on" << m_socketPath;
-            return true;
-        }
-
-        if (m_server->serverError() != QAbstractSocket::AddressInUseError) {
-            qCWarning(lcUi) << "IPC listen failed:" << m_server->errorString();
-            break;
-        }
-
-        if (probeActiveServer()) {
-            qCInfo(lcUi) << "Active primary instance already listening on" << m_socketPath;
-            m_server.reset();
-            return false;
-        }
-
-        qCInfo(lcUi) << "Removing stale IPC socket at" << m_socketPath;
-        QLocalServer::removeServer(m_socketPath);
+    if (m_server->listen(m_socketPath)) {
+        m_isListening = true;
+        qCInfo(lcUi) << "Single-instance IPC listening on" << m_socketPath;
+        return true;
     }
 
+    qCWarning(lcUi) << "IPC listen failed:" << m_server->errorString();
     m_server.reset();
+    ::close(m_lockFd);
+    m_lockFd = -1;
     return false;
 }
 
 void SingleInstanceService::stopListening() {
-    if (!m_server) {
-        m_isListening = false;
-        return;
-    }
     const bool shouldRemove = m_isListening;
     m_isListening = false;
-    m_server->close();
-    m_server.reset();
+    if (m_server) {
+        m_server->close();
+        m_server.reset();
+    }
     if (shouldRemove) {
         QLocalServer::removeServer(m_socketPath);
+    }
+    if (m_lockFd >= 0) {
+        ::close(m_lockFd);
+        m_lockFd = -1;
     }
 }
 
 bool SingleInstanceService::sendRawFrame(const QByteArray& framedPayload) {
     QLocalSocket socket;
-    socket.connectToServer(m_socketPath, QIODevice::WriteOnly);
-    if (!socket.waitForConnected(kIpcTimeoutMs)) {
+    const QString lockFilePath = m_socketPath + QStringLiteral(".lock");
+    bool connected = false;
+    constexpr int kMaxConnectRetries = 8;
+    constexpr unsigned long kRetrySleepMs = 20;
+
+    for (int attempt = 0; attempt <= kMaxConnectRetries; ++attempt) {
+        socket.connectToServer(m_socketPath, QIODevice::WriteOnly);
+        if (socket.waitForConnected(kIpcTimeoutMs)) {
+            connected = true;
+            break;
+        }
+
+        const QLocalSocket::LocalSocketError err = socket.error();
+        const bool retryable = (err == QLocalSocket::ServerNotFoundError ||
+                                err == QLocalSocket::ConnectionRefusedError);
+        if (!retryable || attempt == kMaxConnectRetries || !QFileInfo::exists(lockFilePath)) {
+            break;
+        }
+        socket.abort();
+        QThread::msleep(kRetrySleepMs);
+    }
+
+    if (!connected) {
         return false;
     }
 
@@ -175,12 +228,15 @@ bool SingleInstanceService::sendRawFrame(const QByteArray& framedPayload) {
             return false;
         }
         writtenTotal += written;
-        if (!socket.waitForBytesWritten(kIpcTimeoutMs)) {
+        if (socket.bytesToWrite() > 0 && !socket.waitForBytesWritten(kIpcTimeoutMs)) {
             return false;
         }
     }
 
     socket.flush();
+    if (socket.bytesToWrite() > 0) {
+        socket.waitForBytesWritten(kIpcTimeoutMs);
+    }
     socket.disconnectFromServer();
     if (socket.state() != QLocalSocket::UnconnectedState) {
         socket.waitForDisconnected(500);

@@ -73,6 +73,7 @@ private:
 
     QString m_socketPath;
     std::unique_ptr<QLocalServer> m_server;
+    int m_lockFd = -1;
     bool m_isListening = false;
 };
 

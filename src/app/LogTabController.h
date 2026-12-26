@@ -298,6 +298,7 @@ private:
         qlogg::core::ChunkCacheCoordinator* cache = nullptr;
         qlogg::core::TabId tabId = 0;
         std::mutex stopMutex;
+        std::mutex indexRunMutex;
         std::stop_source indexStop{std::nostopstate};
         std::stop_source searchStop{std::nostopstate};
         std::stop_source spoolStop{std::nostopstate};
