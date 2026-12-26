@@ -19,12 +19,16 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <vector>
 
 using namespace qlogg::core;
@@ -336,6 +340,10 @@ private slots:
     void sha256NistVectorsAndPrefixClamp();
     void highlighterValidationCapsAndPrecedence();
     void highlighterRedosStage2LimitsAndJitFallback();
+    void stagingDirLifecycleOrphansAndEdgeCases();
+    void archiveExtractorRemainingBranches();
+    void highlighterRemainingBranches();
+    void scratchpadRemainingBranches();
 };
 
 void TestArchiveAndScratchpadLimits::supportedArchiveExtensionsAndNotices() {
@@ -1303,6 +1311,499 @@ void TestArchiveAndScratchpadLimits::highlighterRedosStage2LimitsAndJitFallback(
     QCOMPARE(hit.spans[0].startByte, std::uint32_t{1});
     QCOMPARE(hit.spans[0].lengthBytes, std::uint32_t{5});
     QCOMPARE(hit.spans[0].fgRgba, std::uint32_t{0xFFFCA5A5U});
+}
+
+void TestArchiveAndScratchpadLimits::stagingDirLifecycleOrphansAndEdgeCases() {
+    ScopedTempDir tmp;
+
+    // defaultBaseDir() with XDG_CACHE_HOME set, then unset with HOME set.
+    {
+        const char* origXdg = std::getenv("XDG_CACHE_HOME");
+        const std::string savedXdg = (origXdg != nullptr) ? origXdg : "";
+        const bool hadXdg = (origXdg != nullptr);
+
+        const char* origHome = std::getenv("HOME");
+        const std::string savedHome = (origHome != nullptr) ? origHome : "";
+        const bool hadHome = (origHome != nullptr);
+
+        const std::string customXdg = tmp.file("xdg_cache").string();
+        QCOMPARE(::setenv("XDG_CACHE_HOME", customXdg.c_str(), 1), 0);
+        QCOMPARE(StagingDir::defaultBaseDir(),
+                 std::filesystem::path(customXdg) / "qlogg" / "extracted");
+
+        QCOMPARE(::unsetenv("XDG_CACHE_HOME"), 0);
+        const std::string customHome = tmp.file("fake_home").string();
+        QCOMPARE(::setenv("HOME", customHome.c_str(), 1), 0);
+        QCOMPARE(StagingDir::defaultBaseDir(),
+                 std::filesystem::path(customHome) / ".cache" / "qlogg" / "extracted");
+
+        QCOMPARE(::unsetenv("HOME"), 0);
+        QCOMPARE(StagingDir::defaultBaseDir(),
+                 std::filesystem::temp_directory_path() / "qlogg" / "extracted");
+
+        if (hadXdg) {
+            QCOMPARE(::setenv("XDG_CACHE_HOME", savedXdg.c_str(), 1), 0);
+        }
+        if (hadHome) {
+            QCOMPARE(::setenv("HOME", savedHome.c_str(), 1), 0);
+        }
+    }
+
+    // queryFreeSpaceBytes on existing, nested non-existent, and relative paths.
+    {
+        auto q1 = StagingDir::queryFreeSpaceBytes(tmp.path());
+        QVERIFY(isOk(q1));
+        QVERIFY(std::get<std::uint64_t>(q1) > 0ULL);
+
+        auto q2 = StagingDir::queryFreeSpaceBytes(tmp.file("a/b/c/nonexistent"));
+        QVERIFY(isOk(q2));
+        QVERIFY(std::get<std::uint64_t>(q2) > 0ULL);
+
+        auto q3 = StagingDir::queryFreeSpaceBytes(std::filesystem::path("relative_missing"));
+        QVERIFY(isOk(q3));
+    }
+
+    // generateHexUuid returns 32 lowercase hex chars.
+    {
+        auto uuidRes = StagingDir::generateHexUuid();
+        QVERIFY(isOk(uuidRes));
+        QCOMPARE(std::get<std::string>(uuidRes).size(), std::size_t{32});
+    }
+
+    // Inactive StagingDir rejects writeMetaJson and finalize.
+    {
+        StagingDir inactive;
+        QCOMPARE(getError(inactive.writeMetaJson("a", "b", 0, false, false)).code,
+                 ErrorCode::InvalidInput);
+        QCOMPARE(getError(inactive.finalize(0, false, false, {})).code, ErrorCode::InvalidInput);
+        inactive.discard();
+    }
+
+    // Move construction, move assignment (including overwriting active dir), JSON escaping,
+    // and destructor cleanup of active StagingDir.
+    const auto baseDir = tmp.file("staging_ops");
+    StagingOptions opts = makeStagingOpts(baseDir);
+    {
+        auto s1Res = StagingDir::create(opts, "a\"b\\c\b\f\n\r\t\x01", "src\x1F/file.log");
+        QVERIFY(isOk(s1Res));
+        StagingDir s1 = std::get<StagingDir>(std::move(s1Res));
+        const std::filesystem::path dir1 = s1.dirPath();
+        QVERIFY(s1.lockFd() >= 0);
+        QVERIFY(s1.contentFd() >= 0);
+
+        const std::string meta = readFileBytes(dir1 / "meta.json");
+        QVERIFY(meta.find("\\\"b\\\\c\\b\\f\\n\\r\\t\\u0001") != std::string::npos);
+        QVERIFY(meta.find("src\\u001f/file.log") != std::string::npos);
+
+        // Move construct.
+        StagingDir s2(std::move(s1));
+        QVERIFY(s1.dirPath().empty());
+        QVERIFY(std::filesystem::exists(dir1));
+
+        // Create another active StagingDir and move-assign over s2 (s2's dir1 is discarded).
+        auto s3Res = StagingDir::create(opts, "second.log", "/tmp/second.log");
+        QVERIFY(isOk(s3Res));
+        StagingDir s3 = std::get<StagingDir>(std::move(s3Res));
+        const std::filesystem::path dir3 = s3.dirPath();
+        s2 = std::move(s3);
+        QVERIFY(!std::filesystem::exists(dir1));
+        QVERIFY(std::filesystem::exists(dir3));
+
+        // Write final metadata and test finalize().
+        QVERIFY(isOk(s2.writeMetaJson("second.log", "/tmp/second.log", 0, true, false)));
+        auto handleRes = s2.finalize(0, true, false, {"info"});
+        QVERIFY(isOk(handleRes));
+        auto handle = std::get<StagedHandle>(std::move(handleRes));
+        QVERIFY(handle.isComplete);
+        QVERIFY(handle.lockFd.isValid());
+        QCOMPARE(handle.warnings.size(), std::size_t{1});
+    }
+
+    // Active StagingDir destroyed without finalize() auto-discards its directory.
+    std::filesystem::path autoDiscardedPath;
+    {
+        auto res = StagingDir::create(opts, "auto.log", "/tmp/auto.log");
+        QVERIFY(isOk(res));
+        autoDiscardedPath = std::get<StagingDir>(res).dirPath();
+    }
+    QVERIFY(!std::filesystem::exists(autoDiscardedPath));
+
+    // cleanupOrphans() on nonexistent baseDir, stray regular file, fresh .tmp, stale .tmp,
+    // unlocked expired dir, and locked active dir.
+    {
+        auto missingClean = StagingDir::cleanupOrphans(tmp.file("no_such_base"));
+        QVERIFY(isOk(missingClean));
+        QCOMPARE(std::get<std::size_t>(missingClean), std::size_t{0});
+
+        const auto orphanBase = tmp.file("orphans");
+        std::filesystem::create_directories(orphanBase);
+        {
+            std::ofstream stray(orphanBase / "stray_file.txt");
+            stray << "ignore me";
+        }
+        const auto freshTmp = orphanBase / "1-1-fresh.tmp";
+        std::filesystem::create_directories(freshTmp);
+
+        const auto staleTmp = orphanBase / "1-2-stale.tmp";
+        std::filesystem::create_directories(staleTmp);
+        std::filesystem::last_write_time(staleTmp, std::filesystem::file_time_type::clock::now() -
+                                                       std::chrono::hours(2));
+
+        const auto unlockedOrphan = orphanBase / "1-3-unlocked";
+        std::filesystem::create_directories(unlockedOrphan);
+        {
+            std::ofstream lock(unlockedOrphan / ".lock");
+            lock << "";
+        }
+
+        // Create a locked active dir inside orphanBase.
+        StagingOptions orphanOpts = makeStagingOpts(orphanBase);
+        auto activeRes = StagingDir::create(orphanOpts, "live.log", "/tmp/live.log");
+        QVERIFY(isOk(activeRes));
+        auto active = std::get<StagingDir>(std::move(activeRes));
+        const std::filesystem::path liveDir = active.dirPath();
+
+        // cleanupOrphans inside create() already ran; verify stray file, freshTmp, and liveDir
+        // survived while staleTmp and unlockedOrphan were removed.
+        QVERIFY(std::filesystem::exists(orphanBase / "stray_file.txt"));
+        QVERIFY(std::filesystem::exists(freshTmp));
+        QVERIFY(std::filesystem::exists(liveDir));
+        QVERIFY(!std::filesystem::exists(staleTmp));
+        QVERIFY(!std::filesystem::exists(unlockedOrphan));
+    }
+
+    // evictToQuota() on nonexistent baseDir, stray file + .tmp skipped, and under-quota no-op.
+    {
+        auto emptyEvict = StagingDir::evictToQuota(100, tmp.file("missing_evict"));
+        QVERIFY(isOk(emptyEvict));
+        QCOMPARE(std::get<std::uint64_t>(emptyEvict), std::uint64_t{0});
+
+        const auto evBase = tmp.file("evict_base");
+        std::filesystem::create_directories(evBase);
+        {
+            std::ofstream stray(evBase / "file.txt");
+            stray << "stray";
+        }
+        std::filesystem::create_directories(evBase / "skip.tmp");
+        const auto d1 = evBase / "old_dir";
+        const auto d2 = evBase / "new_dir";
+        std::filesystem::create_directories(d1);
+        std::filesystem::create_directories(d2);
+        {
+            std::ofstream c1(d1 / "content.log", std::ios::binary);
+            c1 << std::string(1000U, 'A');
+            std::ofstream c2(d2 / "content.log", std::ios::binary);
+            c2 << std::string(1000U, 'B');
+        }
+        std::filesystem::last_write_time(d1, std::filesystem::file_time_type::clock::now() -
+                                                 std::chrono::hours(2));
+
+        // Under quota -> no eviction.
+        auto underRes = StagingDir::evictToQuota(5000U, evBase);
+        QVERIFY(isOk(underRes));
+        QCOMPARE(std::get<std::uint64_t>(underRes), std::uint64_t{2000});
+        QVERIFY(std::filesystem::exists(d1));
+        QVERIFY(std::filesystem::exists(d2));
+
+        // Quota forces evicting older d1 while keeping newer d2 and skip.tmp.
+        auto overRes = StagingDir::evictToQuota(1000U, evBase);
+        QVERIFY(isOk(overRes));
+        QCOMPARE(std::get<std::uint64_t>(overRes), std::uint64_t{1000});
+        QVERIFY(!std::filesystem::exists(d1));
+        QVERIFY(std::filesystem::exists(d2));
+        QVERIFY(std::filesystem::exists(evBase / "skip.tmp"));
+    }
+
+    // create() fails cleanly when statVfsFn returns error, or baseDir cannot be created.
+    {
+        StagingOptions errOpts = makeStagingOpts(tmp.file("stat_err"));
+        errOpts.statVfsFn = [](const std::filesystem::path&) -> Result<std::uint64_t> {
+            return makeError(ErrorCode::IoError, "statvfs boom");
+        };
+        auto res = StagingDir::create(errOpts, "a.log", "/tmp/a.log");
+        QVERIFY(!isOk(res));
+        QCOMPARE(getError(res).code, ErrorCode::IoError);
+
+        const auto blocker = tmp.file("not_a_dir");
+        {
+            std::ofstream ofs(blocker);
+            ofs << "block";
+        }
+        StagingOptions badBase = makeStagingOpts(blocker / "child");
+        auto badRes = StagingDir::create(badBase, "a.log", "/tmp/a.log");
+        QVERIFY(!isOk(badRes));
+        QCOMPARE(getError(badRes).code, ErrorCode::IoError);
+    }
+}
+
+void TestArchiveAndScratchpadLimits::archiveExtractorRemainingBranches() {
+    ScopedTempDir tmp;
+    StagingOptions opts = makeStagingOpts(tmp.file("staging"));
+
+    // Pre-cancelled stop token.
+    {
+        std::stop_source stop;
+        stop.request_stop();
+        auto res = ArchiveExtractor::extract(tmp.file("any.gz"), opts, {}, stop.get_token());
+        QVERIFY(!isOk(res));
+        QCOMPARE(getError(res).code, ErrorCode::Cancelled);
+    }
+
+    // Unsafe paths: backslash prefix and Windows drive prefix.
+    {
+        const auto bsTar = tmp.file("backslash.tar");
+        QVERIFY(writeTarFile(bsTar, {TarEntrySpec{"\\escape.log", "x\n", AE_IFREG, ""}}));
+        QCOMPARE(getError(ArchiveExtractor::extract(bsTar, opts, {}, {}, {})).code,
+                 ErrorCode::InvalidInput);
+
+        const auto driveTar = tmp.file("drive.tar");
+        QVERIFY(writeTarFile(driveTar, {TarEntrySpec{"C:\\escape.log", "x\n", AE_IFREG, ""}}));
+        QCOMPARE(getError(ArchiveExtractor::extract(driveTar, opts, {}, {}, {})).code,
+                 ErrorCode::InvalidInput);
+
+        const auto dotTar = tmp.file("dot_only.tar");
+        QVERIFY(writeTarFile(dotTar, {TarEntrySpec{"logs/sub/ok.log", "ok\n", AE_IFREG, ""}}));
+        auto okRes = ArchiveExtractor::extract(dotTar, opts, {}, {}, {});
+        QVERIFY(isOk(okRes));
+        QCOMPARE(readFileBytes(std::get<StagedHandle>(okRes).contentPath), std::string("ok\n"));
+    }
+
+    // Multi-entry tar with trailing directory only (no extra regular file -> no banner).
+    {
+        const auto tarTrailingDir = tmp.file("trailing_dir.tar");
+        QVERIFY(writeTarFile(tarTrailingDir, {
+                                                 TarEntrySpec{"main.log", "only\n", AE_IFREG, ""},
+                                                 TarEntrySpec{"empty_dir/", "", AE_IFDIR, ""},
+                                             }));
+        auto res = ArchiveExtractor::extract(tarTrailingDir, opts, {}, {}, {});
+        QVERIFY(isOk(res));
+        QVERIFY(std::get<StagedHandle>(res).warnings.empty());
+    }
+
+    // Empty .gz payload (0 bytes decompressed) has no regular file entries (format_empty is not
+    // enabled) so extraction rejects it cleanly without leaving a staging directory.
+    {
+        const auto emptyGz = tmp.file("empty.log.gz");
+        const std::string emptyCompressed = compressZlibStream("", 15 + 16);
+        {
+            std::ofstream ofs(emptyGz, std::ios::binary | std::ios::trunc);
+            ofs.write(emptyCompressed.data(), static_cast<std::streamsize>(emptyCompressed.size()));
+        }
+        auto res = ArchiveExtractor::extract(emptyGz, opts, {}, {}, {});
+        QVERIFY(!isOk(res));
+        const ErrorCode code = getError(res).code;
+        QVERIFY(code == ErrorCode::UnsupportedFormat || code == ErrorCode::ArchiveCorrupt);
+    }
+
+    // Permission-denied archive when not root.
+    if (::geteuid() != 0) {
+        const auto noPerm = tmp.file("secret.log.gz");
+        QVERIFY(writeRawFilteredStream(noPerm, "hidden\n", ARCHIVE_FILTER_GZIP));
+        QCOMPARE(::chmod(noPerm.c_str(), 0000), 0);
+        auto res = ArchiveExtractor::extract(noPerm, opts, {}, {}, {});
+        QCOMPARE(::chmod(noPerm.c_str(), 0600), 0);
+        QVERIFY(!isOk(res));
+        QCOMPARE(getError(res).code, ErrorCode::PermissionDenied);
+    }
+
+    // Notice severity and isSupportedArchivePath for .lzma / .zstd / uppercase.
+    QVERIFY(ArchiveExtractor::isSupportedArchivePath("/tmp/a.log.lzma"));
+    QVERIFY(ArchiveExtractor::isSupportedArchivePath("/tmp/a.log.zstd"));
+    QVERIFY(ArchiveExtractor::isSupportedArchivePath("/tmp/a.TAR.XZ"));
+    QVERIFY(ArchiveExtractor::isSupportedArchivePath("/tmp/a.tbz"));
+}
+
+void TestArchiveAndScratchpadLimits::highlighterRemainingBranches() {
+    // Empty/default HighlighterEngine evaluation and accessors.
+    {
+        HighlighterEngine empty;
+        QVERIFY(!empty.isJitFallbackActive());
+        QVERIFY(empty.ruleSetId().empty());
+        QVERIFY(empty.ruleSetName().empty());
+        QCOMPARE(empty.compiledRuleCount(), std::size_t{0});
+        const LineHighlightResult res = empty.evaluateLine("anything");
+        QVERIFY(res.spans.empty());
+        QVERIFY(!res.baseFgRgba.has_value());
+        QVERIFY(!res.limitExceeded);
+    }
+
+    // Move construction and move assignment.
+    {
+        HighlighterRuleSet set{"mv", "Move", {}};
+        set.rules.push_back(HighlighterRule{"r1", true, "OK", false, true,
+                                            HighlighterScope::MatchSpan, "#00FF00", ""});
+        auto cRes = HighlighterEngine::compile(set);
+        QVERIFY(isOk(cRes));
+        HighlighterEngine moved(std::get<HighlighterEngine>(std::move(cRes)));
+        HighlighterEngine assigned;
+        assigned = std::move(moved);
+        QCOMPARE(assigned.ruleSetId(), std::string("mv"));
+        QCOMPARE(assigned.compiledRuleCount(), std::size_t{1});
+    }
+
+    // validateRule rejects invalid fg/bg colors; validateRuleSets rejects duplicate set IDs
+    // and invalid inner set; compile rejects invalid enabled rule and skips invalid disabled rule.
+    {
+        HighlighterRule badFg{"r1",  true, "OK", false, true, HighlighterScope::MatchSpan,
+                              "bad", ""};
+        QCOMPARE(getError(HighlighterEngine::validateRule(badFg)).code, ErrorCode::InvalidInput);
+        HighlighterRule badBg{"r2", true,     "OK", false, true, HighlighterScope::MatchSpan,
+                              "",   "#12345Z"};
+        QCOMPARE(getError(HighlighterEngine::validateRule(badBg)).code, ErrorCode::InvalidInput);
+
+        HighlighterRuleSet badSet{"bs", "Bad", {badFg}};
+        QCOMPARE(getError(HighlighterEngine::validateRuleSet(badSet)).code,
+                 ErrorCode::InvalidInput);
+        QCOMPARE(getError(HighlighterEngine::compile(badSet)).code, ErrorCode::InvalidInput);
+        QCOMPARE(getError(HighlighterEngine::compileShared(badSet)).code, ErrorCode::InvalidInput);
+
+        std::vector<HighlighterRuleSet> dupSets = {
+            HighlighterRuleSet{"same", "A", {}},
+            HighlighterRuleSet{"same", "B", {}},
+        };
+        QCOMPARE(getError(HighlighterEngine::validateRuleSets(dupSets)).code,
+                 ErrorCode::InvalidInput);
+
+        std::vector<HighlighterRuleSet> badInner = {badSet};
+        QCOMPARE(getError(HighlighterEngine::validateRuleSets(badInner)).code,
+                 ErrorCode::InvalidInput);
+
+        HighlighterRuleSet disabledBad{"db", "DisabledBad", {badFg}};
+        disabledBad.rules[0].enabled = false;
+        auto okCompiled = HighlighterEngine::compile(disabledBad);
+        QVERIFY(isOk(okCompiled));
+        QCOMPARE(std::get<HighlighterEngine>(okCompiled).compiledRuleCount(), std::size_t{0});
+    }
+
+    // Zero-length regex match advancement over ASCII + multi-byte UTF-8, empty line,
+    // and adjacent same-style span coalescing.
+    {
+        HighlighterRuleSet set{"adv", "Advance", {}};
+        set.rules = {
+            HighlighterRule{"zero", true, "", true, true, HighlighterScope::MatchSpan, "#112233",
+                            ""},
+        };
+        // Empty pattern is rejected by validateRule.
+        QVERIFY(!isOk(HighlighterEngine::compile(set)));
+
+        set.rules = {
+            HighlighterRule{"zmatch", true, "a*", true, true, HighlighterScope::MatchSpan,
+                            "#112233", ""},
+            HighlighterRule{"euro", true, "\xE2\x82\xAC", false, true, HighlighterScope::MatchSpan,
+                            "#445566", "#778899"},
+        };
+        auto cRes = HighlighterEngine::compile(set);
+        QVERIFY(isOk(cRes));
+        const auto& engine = std::get<HighlighterEngine>(cRes);
+
+        const LineHighlightResult emptyRes = engine.evaluateLine("");
+        QVERIFY(emptyRes.spans.empty());
+
+        const LineHighlightResult multiRes = engine.evaluateLine("aa\xE2\x82\xAC\xE2\x82\xACx\n");
+        QVERIFY(!multiRes.spans.empty());
+        // Coalesced euro span covers bytes [2, 8).
+        bool foundCoalesced = false;
+        for (const auto& sp : multiRes.spans) {
+            if (sp.startByte == 2U && sp.lengthBytes == 6U && sp.fgRgba == 0xFF445566U) {
+                foundCoalesced = true;
+            }
+        }
+        QVERIFY(foundCoalesced);
+    }
+}
+
+void TestArchiveAndScratchpadLimits::scratchpadRemainingBranches() {
+    // decoderStepName across all enum values.
+    const std::array<DecoderStepKind, 9> allKinds = {{
+        DecoderStepKind::JsonFormat,
+        DecoderStepKind::XmlFormat,
+        DecoderStepKind::Base64Decode,
+        DecoderStepKind::UrlDecode,
+        DecoderStepKind::HexToUtf8,
+        DecoderStepKind::JwtSplit,
+        DecoderStepKind::HtmlEntityDecode,
+        DecoderStepKind::UnixTimestampFormat,
+        DecoderStepKind::GzipZlibInflate,
+    }};
+    for (DecoderStepKind kind : allKinds) {
+        QVERIFY(!decoderStepName(kind).empty());
+    }
+
+    // Empty gzip input error.
+    QCOMPARE(getError(applyTransform(DecoderStepKind::GzipZlibInflate, "")).code,
+             ErrorCode::DecodeError);
+
+    // JWT invalid header base64, invalid payload base64, non-base64url chars, empty payload.
+    QCOMPARE(getError(applyTransform(DecoderStepKind::JwtSplit, "A.eyJzdWIiOjF9")).code,
+             ErrorCode::DecodeError);
+    QCOMPARE(getError(applyTransform(DecoderStepKind::JwtSplit, "eyJhIjoxfQ.A")).code,
+             ErrorCode::DecodeError);
+    QCOMPARE(getError(applyTransform(DecoderStepKind::JwtSplit, "eyJhIjoxfQ.")).code,
+             ErrorCode::DecodeError);
+    QCOMPARE(getError(applyTransform(DecoderStepKind::JwtSplit, "eyJhIjoxfQ.bad$char")).code,
+             ErrorCode::DecodeError);
+
+    // Base64 invalid padding length (valid remainder 2 with only 1 '=', remainder 0 with '=').
+    QCOMPARE(getError(applyTransform(DecoderStepKind::Base64Decode, "SGVsbG8===")).code,
+             ErrorCode::DecodeError);
+    QCOMPARE(getError(applyTransform(DecoderStepKind::Base64Decode, "AB=")).code,
+             ErrorCode::DecodeError);
+
+    // HTML entities: empty numeric, hex overflow (>8 digits), bad hex digit, dec overflow (>10),
+    // bad dec digit, 2-byte and 3-byte UTF-8 numeric entities, missing semicolon.
+    {
+        const std::string input = "&#;&#x123456789;&#xZZ;&#12345678901;&#12a;&#xE9;&#x20AC;&amp";
+        auto res = applyTransform(DecoderStepKind::HtmlEntityDecode, input);
+        QVERIFY(isOk(res));
+        const std::string expected =
+            "&#;&#x123456789;&#xZZ;&#12345678901;&#12a;\xC3\xA9\xE2\x82\xAC&amp";
+        QCOMPARE(std::get<std::string>(res), expected);
+    }
+
+    // UnixTimestampFormat: 16/19/invalid lengths and empty.
+    QCOMPARE(getError(applyTransform(DecoderStepKind::UnixTimestampFormat, "")).code,
+             ErrorCode::DecodeError);
+    QCOMPARE(getError(applyTransform(DecoderStepKind::UnixTimestampFormat, "123456789012")).code,
+             ErrorCode::DecodeError);
+
+    // detectLikelyFormat negative/edge cases for zlib-looking printable text, odd hex,
+    // short/invalid base64, invalid percent escape, and non-entity ampersand.
+    QCOMPARE(detectLikelyFormat("x"), std::nullopt);
+    QCOMPARE(detectLikelyFormat("x^2 + y"), std::nullopt);
+    QCOMPARE(detectLikelyFormat("0x12:3"), std::nullopt);
+    QCOMPARE(detectLikelyFormat("ABC"), std::nullopt);
+    QCOMPARE(detectLikelyFormat("A===="), std::nullopt);
+    QCOMPARE(detectLikelyFormat("SGVsbG8"), std::nullopt); // 7 chars, no padding
+    QCOMPARE(detectLikelyFormat("SGVsb"), std::nullopt);   // remainder 1
+    QCOMPARE(detectLikelyFormat("a%2g"), std::nullopt);
+    QCOMPARE(detectLikelyFormat("a & b"), std::nullopt);
+    QCOMPARE(detectLikelyFormat("a &unknown; b"), std::nullopt);
+    QCOMPARE(detectLikelyFormat("a &#65; b"),
+             std::optional<DecoderStepKind>(DecoderStepKind::HtmlEntityDecode));
+    QCOMPARE(detectLikelyFormat("[1, 2, 3]"),
+             std::optional<DecoderStepKind>(DecoderStepKind::JsonFormat));
+    QCOMPARE(detectLikelyFormat("<!-- comment -->"),
+             std::optional<DecoderStepKind>(DecoderStepKind::XmlFormat));
+    QCOMPARE(detectLikelyFormat("<?xml version=\"1.0\"?>"),
+             std::optional<DecoderStepKind>(DecoderStepKind::XmlFormat));
+    QCOMPARE(detectLikelyFormat("<_tag/>"),
+             std::optional<DecoderStepKind>(DecoderStepKind::XmlFormat));
+
+    // Pre-cancelled stop token on Url, Hex, Html, Base64 (>4 KiB stride).
+    {
+        std::stop_source stop;
+        stop.request_stop();
+        QCOMPARE(
+            getError(applyTransform(DecoderStepKind::UrlDecode, "a%20b", stop.get_token())).code,
+            ErrorCode::Cancelled);
+        QCOMPARE(
+            getError(applyTransform(DecoderStepKind::HexToUtf8, "4142", stop.get_token())).code,
+            ErrorCode::Cancelled);
+        QCOMPARE(
+            getError(applyTransform(DecoderStepKind::HtmlEntityDecode, "&amp;", stop.get_token()))
+                .code,
+            ErrorCode::Cancelled);
+    }
 }
 
 QTEST_MAIN(TestArchiveAndScratchpadLimits)

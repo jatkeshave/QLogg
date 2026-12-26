@@ -69,6 +69,7 @@ private slots:
     void switchToDirectoryPortalReanchorsAndPolls();
     void inotifyFallbackActivated();
     void reopenFromDirectoryRejectsFifo();
+    void startStopPollControlsAndErrorPaths();
 };
 
 void TestFileWatchRotation::inotifyRotationAndReregistration() {
@@ -264,6 +265,129 @@ void TestFileWatchRotation::reopenFromDirectoryRejectsFifo() {
     auto reopenRes = src->reopenFromDirectory(dirFd.get(), "evil.fifo");
     QVERIFY(!isOk(reopenRes));
     QCOMPARE(getError(reopenRes).code, ErrorCode::UnsupportedFormat);
+}
+
+void TestFileWatchRotation::startStopPollControlsAndErrorPaths() {
+    ScopedTempDir tmp;
+
+    // Empty path rejected.
+    {
+        FileWatchService watcher;
+        auto res = watcher.start("", WatchOptions{}, nullptr);
+        QVERIFY(!isOk(res));
+        QCOMPARE(getError(res).code, ErrorCode::InvalidInput);
+        watcher.stop();
+        watcher.stop();
+    }
+
+    // queryFsMagic valid and nonexistent paths.
+    {
+        auto okMagic = FileWatchService::queryFsMagic(tmp.path().string());
+        QVERIFY(isOk(okMagic));
+        auto badMagic = FileWatchService::queryFsMagic(tmp.file("missing_dir").string());
+        QVERIFY(!isOk(badMagic));
+        QCOMPARE(getError(badMagic).code, ErrorCode::IoError);
+    }
+
+    // Portal prefix edge cases and statFsFn error / default queryFsMagic fallback.
+    {
+        QVERIFY(!FileWatchService::isPortalPathPrefix("/run/user/1000/other/a.log"));
+        QVERIFY(!FileWatchService::isPortalPathPrefix("/run/user/"));
+        FileWatchService watcher;
+        WatchOptions opts;
+        opts.pollIntervalMs = 20;
+        opts.statFsFn = [](const std::string&) -> Result<std::uint64_t> {
+            return makeError(ErrorCode::IoError, "statfs boom");
+        };
+        QVERIFY(isOk(watcher.start("/run/flatpak/doc/missing/a.log", opts, nullptr)));
+        QCOMPARE(watcher.backendKind(), WatchBackendKind::HostInotify);
+        watcher.stop();
+
+        // Real queryFsMagic path on non-existent portal prefix (stays HostInotify).
+        opts.statFsFn = {};
+        QVERIFY(isOk(watcher.start("/run/flatpak/doc/nonexistent/a.log", opts, nullptr)));
+        QCOMPARE(watcher.backendKind(), WatchBackendKind::HostInotify);
+        watcher.stop();
+    }
+
+    // Nonexistent host path starts with !baselineValid, then creating the file anchors identity.
+    {
+        const auto path = tmp.file("late_create.log");
+        FileWatchService watcher;
+        EventRecorder rec;
+        QVERIFY(isOk(watcher.start(path.string(), WatchOptions{25, {}},
+                                   [&](WatchEventKind k, const FileIdentity&) { rec.push(k); })));
+        QCOMPARE(watcher.lastIdentity().size, 0ULL);
+
+        // Double start cleanly restarts watcher.
+        QVERIFY(isOk(watcher.start(path.string(), WatchOptions{25, {}},
+                                   [&](WatchEventKind k, const FileIdentity&) { rec.push(k); })));
+
+        // Exercise invalid switchToDirectoryPortal args and poll/focus/followTail setters.
+        watcher.switchToDirectoryPortal(-1, "late_create.log");
+        watcher.switchToDirectoryPortal(999999, "late_create.log");
+        watcher.setPollIntervalMs(1); // clamped to 10 ms
+        watcher.setWindowFocused(false);
+        watcher.setFollowTail(false);
+        watcher.setWindowFocused(true);
+        watcher.setFollowTail(true);
+
+        {
+            std::ofstream ofs(path);
+            ofs << "created\n";
+        }
+        // Wait until baseline identity catches up to the full 8-byte file (inotify can fire
+        // when the empty file is first created, before the 8-byte write flushes).
+        const auto waitDeadline =
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
+        while (watcher.lastIdentity().size < 8ULL &&
+               std::chrono::steady_clock::now() < waitDeadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        QCOMPARE(watcher.lastIdentity().size, 8ULL);
+        rec.clear();
+        {
+            std::ofstream ofs(path, std::ios::app);
+            ofs << "more bytes\n";
+        }
+        QVERIFY(rec.waitFor(WatchEventKind::Appended, 2000));
+        QCOMPARE(watcher.lastIdentity().size, 19ULL);
+
+        // Switch to a directory portal for a different file so poll loop hits portal path.
+        UniqueFd dirFd(::open(tmp.path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+        QVERIFY(dirFd.isValid());
+        watcher.switchToDirectoryPortal(dirFd.get(), ""); // ignored
+        watcher.switchToDirectoryPortal(dirFd.get(), "late_create.log");
+        QCOMPARE(watcher.backendKind(), WatchBackendKind::PortalFstatPoll);
+        watcher.setWindowFocused(false);
+        watcher.setFollowTail(false);
+        watcher.setPollIntervalMs(15);
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        watcher.stop();
+    }
+
+    // Fallback poll loop with unfocused/non-followTail and live file append/truncate.
+    {
+        const auto path = tmp.file("fallback_poll.log");
+        {
+            std::ofstream ofs(path);
+            ofs << std::string(128, 'F');
+        }
+        detail::setForceInotifyFallbackForTesting(true);
+        FileWatchService watcher;
+        EventRecorder rec;
+        QVERIFY(isOk(watcher.start(path.string(), WatchOptions{20, {}},
+                                   [&](WatchEventKind k, const FileIdentity&) { rec.push(k); })));
+        detail::setForceInotifyFallbackForTesting(false);
+        QVERIFY(rec.waitFor(WatchEventKind::WatchFallbackActivated));
+        watcher.setPollIntervalMs(20);
+        watcher.setWindowFocused(false);
+        watcher.setFollowTail(false);
+        // Truncate and verify fallback poll loop detects it.
+        QCOMPARE(::truncate(path.c_str(), 10), 0);
+        QVERIFY(rec.waitFor(WatchEventKind::Truncated, 2000));
+        watcher.stop();
+    }
 }
 
 QTEST_MAIN(TestFileWatchRotation)
