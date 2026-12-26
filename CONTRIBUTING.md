@@ -45,14 +45,46 @@ QLogg compiles from a single codebase against **Qt 6.8.3 LTS** (AppImage on Ubun
 
 ## Pre-Commit Setup
 
+Install the required Python CLI tools and system packages:
+
 ```sh
-pip install pre-commit
+# Python CLI tools (recommended via uv)
+uv tool install pre-commit
+uv tool install cmakelang --with pyyaml
+uv tool install reuse
+
+# Fedora
+sudo dnf install -y clang-tools-extra cppcheck ShellCheck
+
+# Ubuntu / Debian
+sudo apt-get install -y --no-install-recommends \
+    clang-format-18 clang-tidy-18 cppcheck shellcheck
+```
+
+Install the git hook and verify the whole repository:
+
+```sh
 pre-commit install
 pre-commit run --all-files
 ```
 
-The repository `.pre-commit-config.yaml` runs `clang-format-18`, `cmake-lint`,
-`reuse lint`, trailing-whitespace checks, and YAML syntax validation.
+The repository `.pre-commit-config.yaml` runs standard hygiene checks
+(`trailing-whitespace`, `end-of-file-fixer`, `check-yaml`, `check-json`,
+`check-toml`, `check-added-large-files`, `check-merge-conflict`) plus local
+hooks for `clang-format`, `qmlformat`, `cmake-lint`, `shellcheck`,
+`reuse lint`, `static-analysis` (`clang-tidy` + `cppcheck`), and
+`build-and-test` (incremental build, `all_qmllint`, and offscreen `ctest`).
+
+### Preset Selection & Emergency Skip Variables
+
+- `QLOGG_PRECOMMIT_PRESET=<preset>`: override the CMake preset used by
+  `scripts/check-static-analysis.sh` and `scripts/check-build-and-test.sh`
+  (defaults to `local-dev-debug` when `CMakeUserPresets.json` exists, else
+  `dev-debug`).
+- `QLOGG_SKIP_STATIC_ANALYSIS=1`: skip `clang-tidy` and `cppcheck` during an
+  emergency local commit.
+- `QLOGG_SKIP_BUILD_TEST=1`: skip incremental build, `all_qmllint`, and `ctest`
+  during an emergency local commit.
 
 ## Conventional Commits
 
@@ -76,4 +108,4 @@ Common types: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`,
       changes), and `reuse lint` pass.
 - [ ] Unit/integration/QML tests added or updated; ASan/UBSan and TSan clean.
 - [ ] Relevant ADR under `docs/adr/` updated if architectural contracts changed.
-- [ ] `.agents/`, `skills-lock.json`, and `docs/designs/qlogg.md` left unmodified.
+- [ ] `.agents/` and `skills-lock.json` left unmodified.

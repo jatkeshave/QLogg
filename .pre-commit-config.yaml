@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Keshav Jat
 # SPDX-License-Identifier: Apache-2.0
 
-exclude: '^(\.agents/|skills-lock\.json|docs/designs/qlogg\.md|LICENSES/)'
+exclude: '^(\.agents/|skills-lock\.json|LICENSES/)'
 
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -10,30 +10,57 @@ repos:
       - id: trailing-whitespace
         exclude: '\.md$'
       - id: end-of-file-fixer
+        exclude: '^(LICENSE$|src/ui/QLogg/Ui/assets/icons/)'
       - id: check-yaml
         args: [--allow-multiple-documents]
       - id: check-json
       - id: check-toml
       - id: check-added-large-files
         args: [--maxkb=1024]
+      - id: check-merge-conflict
 
   - repo: local
     hooks:
-      - id: clang-format-18
-        name: clang-format-18
-        entry: clang-format-18 --dry-run --Werror
+      - id: clang-format
+        name: clang-format
+        entry: scripts/check-clang-format.sh
         language: system
         types_or: [c, c++]
         files: '^(src|tests|benchmarks)/.*\.(h|cpp)$'
+
+      - id: qmlformat
+        name: qmlformat
+        entry: scripts/check-qmlformat.sh
+        language: system
+        files: '^(src/ui|tests/qml)/.*\.qml$'
 
       - id: cmake-lint
         name: cmake-lint
         entry: cmake-lint
         language: system
-        files: '(^|/)CMakeLists\.txt$|^cmake/.*\.cmake$'
+        files: '(^|/)CMakeLists\.txt$|^cmake/.*\.cmake$|^src/core/cmake/.*\.cmake$'
+
+      - id: shellcheck
+        name: shellcheck
+        entry: shellcheck -S warning
+        language: system
+        files: '^(scripts/.*\.sh|packaging/appimage/build-appimage\.sh)$'
 
       - id: reuse-lint
         name: reuse lint
         entry: reuse lint
         language: system
         pass_filenames: false
+
+      - id: static-analysis
+        name: static-analysis (clang-tidy + cppcheck)
+        entry: scripts/check-static-analysis.sh
+        language: system
+        files: '^src/.*\.cpp$'
+
+      - id: build-and-test
+        name: build-and-test (cmake + all_qmllint + ctest)
+        entry: scripts/check-build-and-test.sh
+        language: system
+        pass_filenames: false
+        files: '^(CMakeLists\.txt|CMakePresets\.json|cmake/|src/|tests/|benchmarks/)'
