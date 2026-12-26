@@ -804,12 +804,17 @@ void stripSingleTrailingCrPerLine(std::string_view utf8Block,
     }
 }
 
+constexpr std::uint32_t kMaxCallbacksPerLineBeforeTerminate = 4U;
+constexpr std::size_t kMinRemainingBytesToTerminate = 256U;
+
 struct ScanCallbackContext {
     const std::vector<std::uint32_t>* lineStarts = nullptr;
     std::size_t blockSize = 0U;
     LineNumber firstLine = 0;
     std::size_t resumeOffset = 0U;
     std::size_t lineIdx = 0U;
+    std::size_t lastMatchedLineIdx = std::numeric_limits<std::size_t>::max();
+    std::uint32_t sameLineHitCount = 0U;
     std::size_t nextResumeOffset = 0U;
     bool matchedInCall = false;
     const MatchSinkFn* sink = nullptr;
@@ -834,16 +839,28 @@ int onVectorscanMatch(unsigned int /*id*/, unsigned long long /*from*/, unsigned
         }
     }
 
-    if (ctx->sink != nullptr && *ctx->sink) {
-        (*ctx->sink)(ctx->firstLine + static_cast<LineNumber>(idx), MatchOutcome::Matched);
+    if (idx != ctx->lastMatchedLineIdx) {
+        if (ctx->sink != nullptr && *ctx->sink) {
+            (*ctx->sink)(ctx->firstLine + static_cast<LineNumber>(idx), MatchOutcome::Matched);
+        }
+        ctx->lastMatchedLineIdx = idx;
+        ctx->sameLineHitCount = 1U;
+        ctx->lineIdx = idx;
+        return 0;
     }
 
-    const std::size_t nextIdx = idx + 1U;
-    ctx->lineIdx = nextIdx;
-    ctx->nextResumeOffset =
-        (nextIdx < starts.size()) ? static_cast<std::size_t>(starts[nextIdx]) : ctx->blockSize;
-    ctx->matchedInCall = true;
-    return HS_SCAN_TERMINATED;
+    ++ctx->sameLineHitCount;
+    const std::size_t lineEnd =
+        (idx + 1U < starts.size()) ? static_cast<std::size_t>(starts[idx + 1U]) : ctx->blockSize;
+    if (ctx->sameLineHitCount >= kMaxCallbacksPerLineBeforeTerminate && lineEnd > absEnd &&
+        (lineEnd - absEnd) > kMinRemainingBytesToTerminate) {
+        ctx->lineIdx = idx + 1U;
+        ctx->nextResumeOffset = lineEnd;
+        ctx->matchedInCall = true;
+        ctx->sameLineHitCount = 0U;
+        return HS_SCAN_TERMINATED;
+    }
+    return 0;
 }
 
 [[nodiscard]] bool validateLineStarts(std::string_view utf8Block,

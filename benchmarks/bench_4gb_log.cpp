@@ -484,10 +484,6 @@ void configureViewportAppearance(qlogg::app::LogViewportItem& viewport, int logi
     viewport.setFilteredMode(false);
     viewport.setMonoFontSizePx(13);
     viewport.setSize(QSizeF(static_cast<double>(logicalW), static_cast<double>(logicalH)));
-    viewport.setTextureSize(
-        QSize(static_cast<int>(std::llround(static_cast<double>(logicalW) * dpr)),
-              static_cast<int>(std::llround(static_cast<double>(logicalH) * dpr))));
-    viewport.setContentsScale(dpr);
     viewport.setTransformOrigin(QQuickItem::TopLeft);
     viewport.setScale(dpr);
 }
@@ -730,6 +726,20 @@ void configureViewportAppearance(qlogg::app::LogViewportItem& viewport, int logi
         return 1;
     }
 
+    FrameStats stats125{};
+    ScrollGateVerdict verdict125 = ScrollGateVerdict::StayDirect;
+    if (!runScrollResolutionPass("2400x1350", 1920, 1080, 1.25, window, viewport,
+                                 snapshot->totalLines, stats125, verdict125)) {
+        return 1;
+    }
+
+    FrameStats stats150{};
+    ScrollGateVerdict verdict150 = ScrollGateVerdict::StayDirect;
+    if (!runScrollResolutionPass("2880x1620", 1920, 1080, 1.5, window, viewport,
+                                 snapshot->totalLines, stats150, verdict150)) {
+        return 1;
+    }
+
     FrameStats stats4k{};
     ScrollGateVerdict verdict4k = ScrollGateVerdict::StayDirect;
     if (!runScrollResolutionPass("3840x2160", 1920, 1080, 2.0, window, viewport,
@@ -738,7 +748,8 @@ void configureViewportAppearance(qlogg::app::LogViewportItem& viewport, int logi
     }
 
     const auto overall = static_cast<ScrollGateVerdict>(
-        std::max(static_cast<std::uint8_t>(verdict1080), static_cast<std::uint8_t>(verdict4k)));
+        std::max({static_cast<std::uint8_t>(verdict1080), static_cast<std::uint8_t>(verdict125),
+                  static_cast<std::uint8_t>(verdict150), static_cast<std::uint8_t>(verdict4k)}));
     std::cout << "[scroll-bench] OVERALL GATE VERDICT: " << verdictText(overall) << '\n';
 
     viewport.setDirectSource(nullptr, nullptr, nullptr, nullptr, nullptr);

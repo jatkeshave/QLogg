@@ -89,6 +89,7 @@ signals:
     void jumpLineRequested(qint64 zeroBasedLine);
 
 protected:
+    void updatePolish() override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
 

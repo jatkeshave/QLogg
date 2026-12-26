@@ -29,6 +29,7 @@ void ChunkCacheCoordinator::eraseEntryLocked(
         } else {
             tabIt->second.residentBytes = 0;
         }
+        tabIt->second.lru.erase(it->second.tabLruIt);
     }
 
     lru_.erase(it->second.lruIt);
@@ -42,13 +43,12 @@ void ChunkCacheCoordinator::evictIfNeededLocked(TabId requestTabId) {
         if (tabIt == tabs_.end()) {
             return;
         }
-        auto lruIt = lru_.end();
-        while (tabIt->second.residentBytes > tabIt->second.quotaBytes && lruIt != lru_.begin()) {
-            --lruIt;
-            if (lruIt->tabId != tabId) {
-                continue;
-            }
-            auto entryIt = entries_.find(*lruIt);
+        auto tabLruIt = tabIt->second.lru.end();
+        while (tabIt->second.residentBytes > tabIt->second.quotaBytes &&
+               tabLruIt != tabIt->second.lru.begin()) {
+            --tabLruIt;
+            const CacheKey key{tabId, *tabLruIt};
+            auto entryIt = entries_.find(key);
             if (entryIt == entries_.end() || entryIt->second.buffer.use_count() != 1) {
                 continue;
             }
@@ -56,7 +56,8 @@ void ChunkCacheCoordinator::evictIfNeededLocked(TabId requestTabId) {
             residentBytes_ = (residentBytes_ >= bytes) ? (residentBytes_ - bytes) : 0;
             tabIt->second.residentBytes =
                 (tabIt->second.residentBytes >= bytes) ? (tabIt->second.residentBytes - bytes) : 0;
-            lruIt = lru_.erase(lruIt);
+            lru_.erase(entryIt->second.lruIt);
+            tabLruIt = tabIt->second.lru.erase(tabLruIt);
             entries_.erase(entryIt);
             ++evictionCount_;
         }
@@ -82,6 +83,7 @@ void ChunkCacheCoordinator::evictIfNeededLocked(TabId requestTabId) {
         if (tabIt != tabs_.end()) {
             tabIt->second.residentBytes =
                 (tabIt->second.residentBytes >= bytes) ? (tabIt->second.residentBytes - bytes) : 0;
+            tabIt->second.lru.erase(entryIt->second.tabLruIt);
         }
         lruIt = lru_.erase(lruIt);
         entries_.erase(entryIt);
@@ -104,6 +106,7 @@ void ChunkCacheCoordinator::evictIfNeededLocked(TabId requestTabId) {
         if (tabIt != tabs_.end()) {
             tabIt->second.residentBytes =
                 (tabIt->second.residentBytes >= bytes) ? (tabIt->second.residentBytes - bytes) : 0;
+            tabIt->second.lru.erase(entryIt->second.tabLruIt);
         }
         lruIt = lru_.erase(lruIt);
         entries_.erase(entryIt);
@@ -122,6 +125,11 @@ ChunkCacheCoordinator::acquireOrLoad(TabId tabId, ByteOffset alignedOffset, Load
         auto entryIt = entries_.find(key);
         if (entryIt != entries_.end()) {
             lru_.splice(lru_.begin(), lru_, entryIt->second.lruIt);
+            auto tabIt = tabs_.find(tabId);
+            if (tabIt != tabs_.end()) {
+                tabIt->second.lru.splice(tabIt->second.lru.begin(), tabIt->second.lru,
+                                         entryIt->second.tabLruIt);
+            }
             ++hitCount_;
             return entryIt->second.buffer;
         }
@@ -180,7 +188,9 @@ ChunkCacheCoordinator::acquireOrLoad(TabId tabId, ByteOffset alignedOffset, Load
                         eraseEntryLocked(existingIt);
                     }
                     lru_.push_front(key);
-                    entries_.emplace(key, CacheEntry{constBuf, bytes, lru_.begin()});
+                    tabIt->second.lru.push_front(alignedOffset);
+                    entries_.emplace(
+                        key, CacheEntry{constBuf, bytes, lru_.begin(), tabIt->second.lru.begin()});
                     residentBytes_ += bytes;
                     tabIt->second.residentBytes += bytes;
                     evictIfNeededLocked(tabId);
@@ -194,7 +204,11 @@ ChunkCacheCoordinator::acquireOrLoad(TabId tabId, ByteOffset alignedOffset, Load
         if (flightIt != inFlight_.end() && flightIt->second == flight) {
             inFlight_.erase(flightIt);
         }
-        flight->result = finalResult;
+        if (isOk(finalResult)) {
+            flight->result.emplace<0>(std::get<std::shared_ptr<const ChunkBuffer>>(finalResult));
+        } else {
+            flight->result.emplace<1>(getError(finalResult));
+        }
         flight->finished = true;
     }
 
@@ -229,20 +243,25 @@ void ChunkCacheCoordinator::invalidateTabFromOffset(TabId tabId, ByteOffset offs
     }
     ++tabIt->second.epoch;
 
-    auto it = entries_.begin();
-    while (it != entries_.end()) {
-        const ByteOffset chunkStart = it->first.alignedOffset;
+    auto tabLruIt = tabIt->second.lru.begin();
+    while (tabLruIt != tabIt->second.lru.end()) {
+        const ByteOffset chunkStart = *tabLruIt;
         const bool overlapsOrAfter =
             (chunkStart >= offset) || ((offset - chunkStart) < kChunkBytes);
-        if (it->first.tabId == tabId && overlapsOrAfter) {
-            const std::size_t bytes = it->second.accountedBytes;
-            residentBytes_ = (residentBytes_ >= bytes) ? (residentBytes_ - bytes) : 0;
-            tabIt->second.residentBytes =
-                (tabIt->second.residentBytes >= bytes) ? (tabIt->second.residentBytes - bytes) : 0;
-            lru_.erase(it->second.lruIt);
-            it = entries_.erase(it);
+        if (overlapsOrAfter) {
+            auto entryIt = entries_.find(CacheKey{tabId, chunkStart});
+            if (entryIt != entries_.end()) {
+                const std::size_t bytes = entryIt->second.accountedBytes;
+                residentBytes_ = (residentBytes_ >= bytes) ? (residentBytes_ - bytes) : 0;
+                tabIt->second.residentBytes = (tabIt->second.residentBytes >= bytes)
+                                                  ? (tabIt->second.residentBytes - bytes)
+                                                  : 0;
+                lru_.erase(entryIt->second.lruIt);
+                entries_.erase(entryIt);
+            }
+            tabLruIt = tabIt->second.lru.erase(tabLruIt);
         } else {
-            ++it;
+            ++tabLruIt;
         }
     }
 }
@@ -255,34 +274,34 @@ void ChunkCacheCoordinator::clearTab(TabId tabId) {
     }
     ++tabIt->second.epoch;
 
-    auto it = entries_.begin();
-    while (it != entries_.end()) {
-        if (it->first.tabId == tabId) {
-            const std::size_t bytes = it->second.accountedBytes;
+    for (const ByteOffset chunkStart : tabIt->second.lru) {
+        auto entryIt = entries_.find(CacheKey{tabId, chunkStart});
+        if (entryIt != entries_.end()) {
+            const std::size_t bytes = entryIt->second.accountedBytes;
             residentBytes_ = (residentBytes_ >= bytes) ? (residentBytes_ - bytes) : 0;
-            lru_.erase(it->second.lruIt);
-            it = entries_.erase(it);
-        } else {
-            ++it;
+            lru_.erase(entryIt->second.lruIt);
+            entries_.erase(entryIt);
         }
     }
+    tabIt->second.lru.clear();
     tabIt->second.residentBytes = 0;
 }
 
 void ChunkCacheCoordinator::releaseTab(TabId tabId) {
     std::lock_guard<std::mutex> lock(mutex_);
-    auto it = entries_.begin();
-    while (it != entries_.end()) {
-        if (it->first.tabId == tabId) {
-            const std::size_t bytes = it->second.accountedBytes;
-            residentBytes_ = (residentBytes_ >= bytes) ? (residentBytes_ - bytes) : 0;
-            lru_.erase(it->second.lruIt);
-            it = entries_.erase(it);
-        } else {
-            ++it;
+    auto tabIt = tabs_.find(tabId);
+    if (tabIt != tabs_.end()) {
+        for (const ByteOffset chunkStart : tabIt->second.lru) {
+            auto entryIt = entries_.find(CacheKey{tabId, chunkStart});
+            if (entryIt != entries_.end()) {
+                const std::size_t bytes = entryIt->second.accountedBytes;
+                residentBytes_ = (residentBytes_ >= bytes) ? (residentBytes_ - bytes) : 0;
+                lru_.erase(entryIt->second.lruIt);
+                entries_.erase(entryIt);
+            }
         }
+        tabs_.erase(tabIt);
     }
-    tabs_.erase(tabId);
     if (activeTabId_ == tabId) {
         activeTabId_ = 0;
     }

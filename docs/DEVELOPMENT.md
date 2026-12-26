@@ -120,7 +120,8 @@ ctest --preset ci-release --output-on-failure
 ```
 
 Available Ninja presets in `CMakePresets.json`: `dev-debug`, `ci-release`,
-`ci-asan-ubsan`, `ci-tsan`, `ci-coverage`, and `bench-release`.
+`ci-asan-ubsan`, `ci-tsan`, `ci-coverage`, `bench-release`,
+`profile-relwithdebinfo`, and `profile-qml`.
 
 #### Custom Qt SDK & Build-Tree RUNPATH
 
@@ -139,5 +140,6 @@ targets (`cmake --install`) continue to use `$ORIGIN`-relative RPATH via
 ## Related Docs
 
 - Contributing & Pre-Commit Checks: [CONTRIBUTING.md](../CONTRIBUTING.md)
+- Profiling Guide: [docs/PROFILING.md](PROFILING.md)
 - Architecture Decision Records: [docs/adr/](adr/)
 - Design System Reference: [docs/design/DESIGN.md](design/DESIGN.md)

@@ -63,6 +63,11 @@ Delivered in `v0.1.0` on Linux (`x86_64` and `aarch64`):
   - Publish a Homebrew cask formula.
   - Add GitHub Actions `macos-14` / `macos-15` CI runners (Apple Silicon
     `arm64`).
+- **Performance & Rendering Polish:**
+  - Upgrade `LogViewportItem` toward `QQuickItem::updatePaintNode()` / GPU-friendly rendering and fix fractional-DPI scroll-blit invalidation to maintain 60 Hz (`p95 <= 16.6 ms`) at 4K 2x HiDPI and 1.25x/1.5x scaling.
+  - Accelerate `LineIndexer` newline scanning (SIMD / `memchr` and reduced lock scope) to bring indexing throughput closer to parallel search speed.
+  - Reduce Vectorscan dense-match callback overhead and reuse thread-local `pcre2_match_data` allocations on high-density regex workloads.
+  - Preserve viewport caches across live 25 Hz search updates, cursor/selection changes, and screen switches, and optimize `ChunkCacheCoordinator` tab eviction/invalidation.
 - **Linux Distribution:**
   - Official Flathub submission for `io.github.jatkeshave.QLogg`.
 

@@ -54,6 +54,21 @@ public:
     [[nodiscard]] std::pair<ByteOffset, ByteOffset> lineByteRange(const DocumentSnapshot& snap,
                                                                   LineNumber line) const;
 
+    struct LineReadResult {
+        ByteOffset startByte = 0;
+        ByteOffset endByte = 0;
+        std::size_t fullRawBytes = 0;
+        bool truncatedToWindow = false;
+        std::vector<std::byte> bytes;
+    };
+
+    // Fused line range lookup and raw-byte read. Avoids a second IByteSource::readSpan() when
+    // the line terminates inside the 64 KiB intra-checkpoint scan buffer and fits within
+    // kStage2FullLineMaxBytes.
+    [[nodiscard]] LineReadResult readLineRaw(const DocumentSnapshot& snap, LineNumber line,
+                                             std::size_t windowStartByte = 0,
+                                             std::size_t windowMaxBytes = 0) const;
+
     // Resets internal index state for truncation, rotation, or encoding override.
     void reset(ContentGeneration generation, EncodingId encoding, FramingClass framing);
 

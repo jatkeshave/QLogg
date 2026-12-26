@@ -21,6 +21,17 @@ coverage/
 *.gcov
 test-results/
 
+# Profiling artifacts
+profiler/
+perf.data*
+*.qtd
+*.nsys-rep
+*.sqlite
+heaptrack.*
+massif.out.*
+dhat.out.*
+callgrind.out.*
+
 # Local developer workspace
 .dev/
 CMakeUserPresets.json

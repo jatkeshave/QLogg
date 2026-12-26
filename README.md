@@ -80,6 +80,7 @@ future backlog items — are tracked in [ROADMAP.md](ROADMAP.md).
 
 - [Roadmap](ROADMAP.md)
 - [Development & Building from Source](docs/DEVELOPMENT.md)
+- [Profiling Guide](docs/PROFILING.md)
 - [Contributing](CONTRIBUTING.md)
 - [Architecture Decision Records](docs/adr/)
 - [Design System Reference](docs/design/DESIGN.md)

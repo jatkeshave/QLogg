@@ -45,6 +45,11 @@ std::optional<LineNumber> LineMarks::prevBefore(LineNumber line) const {
     return *std::prev(it);
 }
 
+bool LineMarks::empty() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return lines_.empty();
+}
+
 std::vector<LineNumber> LineMarks::all() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return lines_;

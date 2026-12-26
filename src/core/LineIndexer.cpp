@@ -281,6 +281,61 @@ Result<> LineIndexer::start(IByteSource& source, EncodingId encoding, FramingCla
     std::size_t carryLen = 0;
     ByteOffset bufBaseOffset = readStart;
 
+    LineNumber localCompletedLines = 0;
+    ByteOffset localCurrentLineStart = 0;
+    bool localCurrentLineHasBytes = false;
+    std::vector<ByteOffset> localCurrentGiantOffsets;
+    ByteOffset localNextGiantTarget = 0;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        localCompletedLines = completedLines_;
+        localCurrentLineStart = currentLineStart_;
+        localCurrentLineHasBytes = currentLineHasBytes_;
+        localCurrentGiantOffsets = currentGiantOffsets_;
+        localNextGiantTarget = nextGiantTarget_;
+    }
+
+    std::vector<std::pair<std::size_t, ByteOffset>> localCheckpoints;
+    localCheckpoints.reserve(1024);
+    std::vector<std::pair<LineNumber, std::vector<ByteOffset>>> localGiants;
+
+    auto appendGiantOffsetsForSegment = [&](std::span<const std::byte> data, std::size_t segStart,
+                                            std::size_t segEnd) {
+        if (!recordGiantLines || segEnd <= segStart) {
+            return;
+        }
+        const ByteOffset segEndOffset = bufBaseOffset + segEnd;
+        if (segEndOffset - localCurrentLineStart < kGiantLineStrideBytes) {
+            return;
+        }
+        if (localNextGiantTarget == 0) {
+            localNextGiantTarget = localCurrentLineStart + kGiantLineStrideBytes;
+        }
+        while (localNextGiantTarget < segEndOffset) {
+            std::size_t posInBuf =
+                (localNextGiantTarget > bufBaseOffset)
+                    ? static_cast<std::size_t>(localNextGiantTarget - bufBaseOffset)
+                    : 0U;
+            if (posInBuf < segStart) {
+                posInBuf = segStart;
+            }
+            if (unitSize > 1) {
+                const std::size_t rel = posInBuf - segStart;
+                posInBuf = segStart + ((rel + unitSize - 1U) / unitSize) * unitSize;
+                if (posInBuf >= segEnd) {
+                    break;
+                }
+            }
+            const std::size_t alignedPos = alignIntraLineOffset(data, posInBuf, encoding, framing);
+            const ByteOffset snappedOffset = bufBaseOffset + alignedPos;
+            if (localCurrentGiantOffsets.empty() ||
+                snappedOffset > localCurrentGiantOffsets.back()) {
+                localCurrentGiantOffsets.push_back(snappedOffset);
+            }
+            localNextGiantTarget = bufBaseOffset + posInBuf + kGiantLineStrideBytes;
+        }
+    };
+
     while (true) {
         if (stopToken.stop_requested()) {
             cancelled = true;
@@ -302,60 +357,118 @@ Result<> LineIndexer::start(IByteSource& source, EncodingId encoding, FramingCla
         const std::size_t newCarryLen = totalInBuf - alignedLen;
 
         if (alignedLen > 0) {
-            bool shouldFlush = false;
-            {
-                std::lock_guard<std::mutex> lock(mutex_);
-                const std::span<const std::byte> data(buffer.data(), alignedLen);
+            localCheckpoints.clear();
+            localGiants.clear();
+            const std::span<const std::byte> data(buffer.data(), alignedLen);
+
+            if (framing == FramingClass::AsciiSuperset) {
+                const auto* base = reinterpret_cast<const unsigned char*>(buffer.data());
+                std::size_t pos = 0;
+                while (pos < alignedLen) {
+                    const void* found = std::memchr(base + pos, '\n', alignedLen - pos);
+                    if (found == nullptr) {
+                        localCurrentLineHasBytes = true;
+                        appendGiantOffsetsForSegment(data, pos, alignedLen);
+                        break;
+                    }
+                    const std::size_t lfPos =
+                        static_cast<std::size_t>(static_cast<const unsigned char*>(found) - base);
+                    const ByteOffset unitEnd = bufBaseOffset + lfPos + 1U;
+                    const ByteOffset lineLen = unitEnd - localCurrentLineStart;
+                    if (recordGiantLines && lineLen >= kGiantLineStrideBytes) {
+                        appendGiantOffsetsForSegment(data, pos, lfPos);
+                    }
+                    if (recordGiantLines && lineLen > kGiantLineThresholdBytes &&
+                        !localCurrentGiantOffsets.empty()) {
+                        localGiants.emplace_back(localCompletedLines,
+                                                 std::move(localCurrentGiantOffsets));
+                        localCurrentGiantOffsets.clear();
+                    } else if (!localCurrentGiantOffsets.empty()) {
+                        localCurrentGiantOffsets.clear();
+                    }
+
+                    ++localCompletedLines;
+                    localCurrentLineStart = unitEnd;
+                    localCurrentLineHasBytes = false;
+                    localNextGiantTarget = 0;
+
+                    if ((static_cast<std::size_t>(localCompletedLines) % kCheckpointStride) == 0) {
+                        const std::size_t cpIdx =
+                            static_cast<std::size_t>(localCompletedLines) / kCheckpointStride;
+                        localCheckpoints.emplace_back(cpIdx, unitEnd);
+                    }
+                    pos = lfPos + 1U;
+                }
+            } else {
                 for (std::size_t pos = 0; pos + unitSize <= alignedLen; pos += unitSize) {
                     const ByteOffset unitStart = bufBaseOffset + pos;
                     const ByteOffset unitEnd = unitStart + unitSize;
-                    currentLineHasBytes_ = true;
+                    localCurrentLineHasBytes = true;
 
                     if (isLfUnit(buffer.data() + pos, framing)) {
-                        const ByteOffset lineLen = unitEnd - currentLineStart_;
+                        const ByteOffset lineLen = unitEnd - localCurrentLineStart;
                         if (recordGiantLines && lineLen > kGiantLineThresholdBytes &&
-                            !currentGiantOffsets_.empty()) {
-                            if (giantLineOffsetsMutable_ == nullptr) {
-                                giantLineOffsetsMutable_ = std::make_shared<GiantLineOffsetMap>();
-                            }
-                            (*giantLineOffsetsMutable_)[completedLines_] =
-                                std::move(currentGiantOffsets_);
-                            currentGiantOffsets_.clear();
-                            giantMapDirty_ = true;
-                        } else {
-                            currentGiantOffsets_.clear();
+                            !localCurrentGiantOffsets.empty()) {
+                            localGiants.emplace_back(localCompletedLines,
+                                                     std::move(localCurrentGiantOffsets));
+                            localCurrentGiantOffsets.clear();
+                        } else if (!localCurrentGiantOffsets.empty()) {
+                            localCurrentGiantOffsets.clear();
                         }
 
-                        ++completedLines_;
-                        currentLineStart_ = unitEnd;
-                        currentLineHasBytes_ = false;
-                        nextGiantTarget_ = 0;
+                        ++localCompletedLines;
+                        localCurrentLineStart = unitEnd;
+                        localCurrentLineHasBytes = false;
+                        localNextGiantTarget = 0;
 
-                        if ((static_cast<std::size_t>(completedLines_) % kCheckpointStride) == 0) {
+                        if ((static_cast<std::size_t>(localCompletedLines) % kCheckpointStride) ==
+                            0) {
                             const std::size_t cpIdx =
-                                static_cast<std::size_t>(completedLines_) / kCheckpointStride;
-                            setCheckpointLocked(cpIdx, unitEnd);
+                                static_cast<std::size_t>(localCompletedLines) / kCheckpointStride;
+                            localCheckpoints.emplace_back(cpIdx, unitEnd);
                         }
                         continue;
                     }
 
                     if (recordGiantLines) {
-                        if (nextGiantTarget_ == 0) {
-                            nextGiantTarget_ = currentLineStart_ + kGiantLineStrideBytes;
+                        if (localNextGiantTarget == 0) {
+                            localNextGiantTarget = localCurrentLineStart + kGiantLineStrideBytes;
                         }
-                        if (unitStart >= nextGiantTarget_) {
+                        if (unitStart >= localNextGiantTarget) {
                             const std::size_t alignedPos =
                                 alignIntraLineOffset(data, pos, encoding, framing);
                             const ByteOffset snappedOffset = bufBaseOffset + alignedPos;
-                            if (currentGiantOffsets_.empty() ||
-                                snappedOffset > currentGiantOffsets_.back()) {
-                                currentGiantOffsets_.push_back(snappedOffset);
+                            if (localCurrentGiantOffsets.empty() ||
+                                snappedOffset > localCurrentGiantOffsets.back()) {
+                                localCurrentGiantOffsets.push_back(snappedOffset);
                             }
-                            nextGiantTarget_ = unitStart + kGiantLineStrideBytes;
+                            localNextGiantTarget = unitStart + kGiantLineStrideBytes;
                         }
                     }
                 }
+            }
 
+            std::shared_ptr<const DocumentSnapshot> snapCopy;
+            bool shouldFlush = false;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                for (const auto& [cpIdx, cpOffset] : localCheckpoints) {
+                    setCheckpointLocked(cpIdx, cpOffset);
+                }
+                if (!localGiants.empty()) {
+                    if (giantLineOffsetsMutable_ == nullptr) {
+                        giantLineOffsetsMutable_ = std::make_shared<GiantLineOffsetMap>();
+                    }
+                    for (auto& [giantLine, offsets] : localGiants) {
+                        (*giantLineOffsetsMutable_)[giantLine] = std::move(offsets);
+                    }
+                    giantMapDirty_ = true;
+                }
+                completedLines_ = localCompletedLines;
+                currentLineStart_ = localCurrentLineStart;
+                currentLineHasBytes_ = localCurrentLineHasBytes;
+                currentGiantOffsets_ = localCurrentGiantOffsets;
+                nextGiantTarget_ = localNextGiantTarget;
                 indexedBytes_ = bufBaseOffset + alignedLen;
                 pendingCarryLen_ = 0;
                 bytesScannedThisCall += alignedLen;
@@ -372,19 +485,15 @@ Result<> LineIndexer::start(IByteSource& source, EncodingId encoding, FramingCla
                     lastFlushTime = now;
                     shouldFlush = true;
                 }
-            }
 
-            if (shouldFlush) {
-                ProgressFn cbCopy = onProgress;
-                std::shared_ptr<const DocumentSnapshot> snapCopy;
-                {
-                    std::lock_guard<std::mutex> lock(mutex_);
+                if (shouldFlush) {
                     publishLocked(nullptr, true);
                     snapCopy = publishedSnapshot_;
                 }
-                if (cbCopy && snapCopy != nullptr) {
-                    cbCopy(snapCopy);
-                }
+            }
+
+            if (shouldFlush && onProgress && snapCopy != nullptr) {
+                onProgress(snapCopy);
             }
         }
 
@@ -525,9 +634,17 @@ std::pair<ByteOffset, ByteOffset> LineIndexer::lineByteRange(const DocumentSnaps
         const std::size_t aligned = (total / unitSize) * unitSize;
         const ByteOffset baseOffset = scanPos - carry;
 
-        for (std::size_t i = 0; i + unitSize <= aligned; i += unitSize) {
-            if (isLfUnit(buf.data() + i, snap.framing)) {
-                const ByteOffset lineEnd = baseOffset + i + unitSize;
+        if (snap.framing == FramingClass::AsciiSuperset) {
+            const auto* base = reinterpret_cast<const unsigned char*>(buf.data());
+            std::size_t pos = 0;
+            while (pos < aligned) {
+                const void* found = std::memchr(base + pos, '\n', aligned - pos);
+                if (found == nullptr) {
+                    break;
+                }
+                const std::size_t lfPos =
+                    static_cast<std::size_t>(static_cast<const unsigned char*>(found) - base);
+                const ByteOffset lineEnd = baseOffset + lfPos + 1U;
                 if (haveStart && currentIntra == intraLine) {
                     return {targetStart, lineEnd};
                 }
@@ -535,6 +652,21 @@ std::pair<ByteOffset, ByteOffset> LineIndexer::lineByteRange(const DocumentSnaps
                 if (currentIntra == intraLine) {
                     targetStart = lineEnd;
                     haveStart = true;
+                }
+                pos = lfPos + 1U;
+            }
+        } else {
+            for (std::size_t i = 0; i + unitSize <= aligned; i += unitSize) {
+                if (isLfUnit(buf.data() + i, snap.framing)) {
+                    const ByteOffset lineEnd = baseOffset + i + unitSize;
+                    if (haveStart && currentIntra == intraLine) {
+                        return {targetStart, lineEnd};
+                    }
+                    ++currentIntra;
+                    if (currentIntra == intraLine) {
+                        targetStart = lineEnd;
+                        haveStart = true;
+                    }
                 }
             }
         }
@@ -551,6 +683,210 @@ std::pair<ByteOffset, ByteOffset> LineIndexer::lineByteRange(const DocumentSnaps
         return {targetStart, blockEnd};
     }
     return {cpStart, blockEnd};
+}
+
+LineIndexer::LineReadResult LineIndexer::readLineRaw(const DocumentSnapshot& snap, LineNumber line,
+                                                     std::size_t windowStartByte,
+                                                     std::size_t windowMaxBytes) const {
+    LineReadResult out;
+    if (line < 0 || line >= snap.totalLines || snap.totalLines <= 0) {
+        return out;
+    }
+
+    IByteSource* src = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        src = source_;
+    }
+
+    const std::size_t cpIdx = static_cast<std::size_t>(line) / kCheckpointStride;
+    const std::size_t intraLine = static_cast<std::size_t>(line) % kCheckpointStride;
+    const ByteOffset cpStart = snap.checkpointOffset(cpIdx);
+
+    const std::size_t nextCpIdx = cpIdx + 1;
+    const LineNumber nextCpLine = static_cast<LineNumber>(nextCpIdx * kCheckpointStride);
+    const ByteOffset blockEnd =
+        (nextCpLine < snap.totalLines && (nextCpIdx / kCheckpointPageSize) < snap.pages.size())
+            ? snap.checkpointOffset(nextCpIdx)
+            : snap.indexedBytes;
+
+    if (src == nullptr) {
+        out.startByte = cpStart;
+        out.endByte = blockEnd;
+        return out;
+    }
+
+    auto readWindowFromSource = [&](ByteOffset startByte, ByteOffset endByte) {
+        out.startByte = startByte;
+        out.endByte = endByte;
+        out.bytes.clear();
+        out.truncatedToWindow = false;
+        if (endByte <= startByte) {
+            out.fullRawBytes = 0;
+            return;
+        }
+        const std::uint64_t rawLen = endByte - startByte;
+        out.fullRawBytes = static_cast<std::size_t>(rawLen);
+
+        std::uint64_t readStart = startByte;
+        std::uint64_t readLen = rawLen;
+        if (rawLen > kStage2FullLineMaxBytes && windowMaxBytes > 0) {
+            out.truncatedToWindow = true;
+            const std::uint64_t clampedStart = std::min<std::uint64_t>(windowStartByte, rawLen);
+            readStart = startByte + clampedStart;
+            readLen = std::min<std::uint64_t>(windowMaxBytes, rawLen - clampedStart);
+        }
+        out.bytes.resize(static_cast<std::size_t>(readLen));
+        if (readLen > 0) {
+            Result<std::size_t> r = src->readSpan(readStart, out.bytes);
+            if (!isOk(r)) {
+                out.bytes.clear();
+                return;
+            }
+            out.bytes.resize(std::get<std::size_t>(r));
+        }
+    };
+
+    // Fast path: exact checkpoint boundary for final single-line block or EOF.
+    if (intraLine == 0 && (line + 1 == snap.totalLines) &&
+        (nextCpLine > snap.totalLines || blockEnd == snap.indexedBytes)) {
+        readWindowFromSource(cpStart, snap.indexedBytes);
+        return out;
+    }
+
+    const std::size_t unitSize = unitSizeForFraming(snap.framing);
+    ByteOffset scanPos = cpStart;
+    std::size_t currentIntra = 0;
+    ByteOffset targetStart = cpStart;
+    bool haveStart = (intraLine == 0);
+    bool captureOverflow = false;
+    std::vector<std::byte> captured;
+
+    std::array<std::byte, 65536> buf{};
+    std::size_t carry = 0;
+
+    auto appendCaptured = [&](std::size_t offsetInBuf, std::size_t len) -> bool {
+        if (captureOverflow) {
+            return false;
+        }
+        if (len == 0) {
+            return true;
+        }
+        if (captured.size() + len > kStage2FullLineMaxBytes) {
+            captureOverflow = true;
+            captured.clear();
+            return false;
+        }
+        captured.insert(captured.end(), buf.data() + offsetInBuf, buf.data() + offsetInBuf + len);
+        return true;
+    };
+
+    while (scanPos < blockEnd) {
+        const std::uint64_t remaining = blockEnd - scanPos;
+        const std::size_t toRead =
+            static_cast<std::size_t>(std::min<std::uint64_t>(buf.size() - carry, remaining));
+        if (toRead == 0) {
+            break;
+        }
+        Result<std::size_t> readRes =
+            src->readSpan(scanPos, std::span<std::byte>(buf.data() + carry, toRead));
+        if (!isOk(readRes)) {
+            break;
+        }
+        const std::size_t nRead = std::get<std::size_t>(readRes);
+        if (nRead == 0) {
+            break;
+        }
+        const std::size_t total = carry + nRead;
+        const std::size_t aligned = (total / unitSize) * unitSize;
+        const ByteOffset baseOffset = scanPos - carry;
+
+        if (snap.framing == FramingClass::AsciiSuperset) {
+            const auto* base = reinterpret_cast<const unsigned char*>(buf.data());
+            std::size_t pos = 0;
+            while (pos < aligned) {
+                const void* found = std::memchr(base + pos, '\n', aligned - pos);
+                if (found == nullptr) {
+                    if (haveStart) {
+                        appendCaptured(pos, aligned - pos);
+                    }
+                    break;
+                }
+                const std::size_t lfPos =
+                    static_cast<std::size_t>(static_cast<const unsigned char*>(found) - base);
+                const ByteOffset lineEnd = baseOffset + lfPos + 1U;
+                if (haveStart && currentIntra == intraLine) {
+                    if (appendCaptured(pos, (lfPos + 1U) - pos)) {
+                        out.startByte = targetStart;
+                        out.endByte = lineEnd;
+                        out.fullRawBytes = static_cast<std::size_t>(lineEnd - targetStart);
+                        out.truncatedToWindow = false;
+                        out.bytes = std::move(captured);
+                        return out;
+                    }
+                    readWindowFromSource(targetStart, lineEnd);
+                    return out;
+                }
+                ++currentIntra;
+                if (currentIntra == intraLine) {
+                    targetStart = lineEnd;
+                    haveStart = true;
+                }
+                pos = lfPos + 1U;
+            }
+        } else {
+            std::size_t capStart = 0;
+            for (std::size_t i = 0; i + unitSize <= aligned; i += unitSize) {
+                if (isLfUnit(buf.data() + i, snap.framing)) {
+                    const ByteOffset lineEnd = baseOffset + i + unitSize;
+                    if (haveStart && currentIntra == intraLine) {
+                        if (appendCaptured(capStart, (i + unitSize) - capStart)) {
+                            out.startByte = targetStart;
+                            out.endByte = lineEnd;
+                            out.fullRawBytes = static_cast<std::size_t>(lineEnd - targetStart);
+                            out.truncatedToWindow = false;
+                            out.bytes = std::move(captured);
+                            return out;
+                        }
+                        readWindowFromSource(targetStart, lineEnd);
+                        return out;
+                    }
+                    ++currentIntra;
+                    if (currentIntra == intraLine) {
+                        targetStart = lineEnd;
+                        haveStart = true;
+                        capStart = i + unitSize;
+                    }
+                }
+            }
+            if (haveStart && !captureOverflow && capStart < aligned) {
+                appendCaptured(capStart, aligned - capStart);
+            }
+        }
+
+        const std::size_t newCarry = total - aligned;
+        if (newCarry > 0) {
+            std::memmove(buf.data(), buf.data() + aligned, newCarry);
+        }
+        carry = newCarry;
+        scanPos += nRead;
+    }
+
+    if (haveStart) {
+        if (!captureOverflow && carry == 0 && scanPos >= blockEnd) {
+            out.startByte = targetStart;
+            out.endByte = blockEnd;
+            out.fullRawBytes = static_cast<std::size_t>(blockEnd - targetStart);
+            out.truncatedToWindow = false;
+            out.bytes = std::move(captured);
+            return out;
+        }
+        readWindowFromSource(targetStart, blockEnd);
+        return out;
+    }
+    out.startByte = cpStart;
+    out.endByte = blockEnd;
+    return out;
 }
 
 } // namespace qlogg::core
