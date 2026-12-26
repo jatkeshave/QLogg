@@ -9,7 +9,7 @@
 # digests. The build fails fast if any digest ARG is overridden to empty or
 # PENDING_LOCK.
 
-FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
+FROM ubuntu:22.10@sha256:e322f4808315c387868a9135beeb11435b5b83130a8599fd7d0014452c34f489
 
 ARG DEBIAN_FRONTEND=noninteractive
 
