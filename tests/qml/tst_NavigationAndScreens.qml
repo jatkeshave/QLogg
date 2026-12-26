@@ -271,6 +271,10 @@ Item {
             verify(win !== null);
             compare(win.title, qsTr("QLogg"));
 
+            let mainViewer = findChild(win.contentItem, "mainViewerScreen");
+            verify(mainViewer !== null);
+            verify(mainViewer.visible);
+
             activeScreenChangedSpy.target = ApplicationController;
             activeScreenChangedSpy.clear();
 
@@ -278,8 +282,15 @@ Item {
             for (let i = 0; i < sequence.length; ++i) {
                 ApplicationController.setActiveScreen(sequence[i]);
                 tryCompare(ApplicationController, "activeScreen", sequence[i]);
+                compare(mainViewer.visible, sequence[i] === 0);
             }
             tryCompare(activeScreenChangedSpy, "count", sequence.length);
+            verify(findChild(win.contentItem, "mainViewerScreen") === mainViewer);
+            verify(mainViewer.visible);
+
+            const formattedLines = win.formatInteger(39730700);
+            verify(formattedLines.indexOf("e+") < 0, "Expected non-scientific integer: " + formattedLines);
+            compare(formattedLines.replace(/[^0-9]/g, ""), "39730700");
 
             win.destroy();
             comp.destroy();
@@ -303,50 +314,28 @@ Item {
             verify(loader.item instanceof MainLogViewerScreen);
             verify(!(loader.item instanceof PlaceholderScreen));
 
-            // Nav button center Y coordinates inside the 840 px rail:
-            // topMargin (12) + brand (36) + spacing (8) + spacer (4) + spacing (8) = 68;
-            // each nav button is 54 px tall with 8 px spacing (stride 62, half-height 27).
-            const navTargets = [
-                {
-                    index: 1,
-                    y: 95 + 1 * 62
-                },
-                {
-                    index: 2,
-                    y: 95 + 2 * 62
-                },
-                {
-                    index: 3,
-                    y: 95 + 3 * 62
-                },
-                {
-                    index: 4,
-                    y: 95 + 4 * 62
-                },
-                {
-                    index: 0,
-                    y: 95 + 0 * 62
-                }
-            ];
+            const navTargets = [1, 2, 3, 4, 0];
 
             for (let i = 0; i < navTargets.length; ++i) {
-                const target = navTargets[i];
-                mouseClick(rail, rail.width / 2, target.y);
+                const targetIndex = navTargets[i];
+                let navItem = findChild(rail, "navItem_" + targetIndex);
+                verify(navItem !== null, "navItem_" + targetIndex + " exists");
+                mouseClick(navItem, navItem.width / 2, navItem.height / 2);
                 tryCompare(railScreenSelectedSpy, "count", i + 1);
-                tryCompare(ApplicationController, "activeScreen", target.index);
+                tryCompare(ApplicationController, "activeScreen", targetIndex);
                 tryCompare(loader, "status", Loader.Ready);
                 verify(loader.item !== null);
                 verify(!(loader.item instanceof PlaceholderScreen));
 
-                if (target.index === 0) {
+                if (targetIndex === 0) {
                     verify(loader.item instanceof MainLogViewerScreen);
-                } else if (target.index === 1) {
+                } else if (targetIndex === 1) {
                     verify(loader.item instanceof HighlightersConfigScreen);
-                } else if (target.index === 2) {
+                } else if (targetIndex === 2) {
                     verify(loader.item instanceof ScratchpadDecoderScreen);
-                } else if (target.index === 3) {
+                } else if (targetIndex === 3) {
                     verify(loader.item instanceof PredefinedFiltersScreen);
-                } else if (target.index === 4) {
+                } else if (targetIndex === 4) {
                     verify(loader.item instanceof PreferencesSettingsScreen);
                 }
             }
@@ -356,7 +345,9 @@ Item {
             designTokensDarkSpy.target = DesignTokens;
             designTokensDarkSpy.clear();
             const originalDark = DesignTokens.isDark;
-            mouseClick(rail, rail.width / 2, rail.height - 28);
+            let themeBtn = findChild(rail, "themeToggleButton");
+            verify(themeBtn !== null, "themeToggleButton exists");
+            mouseClick(themeBtn, themeBtn.width / 2, themeBtn.height / 2);
             tryCompare(designTokensDarkSpy, "count", 1);
             tryCompare(DesignTokens, "isDark", !originalDark);
             DesignTokens.isDark = originalDark;
@@ -526,7 +517,18 @@ Item {
             }), true);
             compare(HighlightersController.validationError, "");
 
+            // Save activates the newly saved rule set on ApplicationController.
+            compare(HighlightersController.saveRuleSet(), true);
+            compare(ApplicationController.activeHighlighterName, "Incident Triage");
+            compare(screen.appliedSetIndex, initialSetCount);
+
+            // Explicitly switching back updates appliedSetIndex and persists cleanly.
+            ApplicationController.setActiveHighlighterIndex(0);
+            compare(ApplicationController.activeHighlighterIndex, 0);
+            compare(screen.appliedSetIndex, 0);
+
             compare(HighlightersController.deleteSet(initialSetCount), true);
+            compare(HighlightersController.saveRuleSet(), true);
             compare(screen.ruleSets.length, initialSetCount);
             compare(screen.activeSetIndex, 0);
         }
@@ -554,6 +556,8 @@ Item {
             verify(screen.hasOutput);
             verify(ScratchpadPipelineController.outputPreview.indexOf("\"service\": \"auth\"") >= 0);
             verify(ScratchpadPipelineController.outputPreview.indexOf("\"ok\": true") >= 0);
+            tryCompare(screen, "isValidJsonOutput", true);
+            verify(screen.highlightedOutputHtml.indexOf("<span style=\"color:") >= 0);
 
             // Base64 of not-valid-json-payload -> stage 0 succeeds, stage 1 (json) fails
             scratchpadErrorSpy.clear();
@@ -589,12 +593,22 @@ Item {
 
             compare(PreferencesController.theme, "dark");
             compare(DesignTokens.isDark, true);
+            compare(DesignTokens.surfaceLowest, Qt.color("#000F21"));
 
             PreferencesController.theme = "light";
             tryCompare(prefsThemeChangedSpy, "count", 1);
             tryCompare(designTokensDarkSpy, "count", 1);
             tryCompare(DesignTokens, "isDark", false);
             compare(PreferencesController.isDarkTheme, false);
+            compare(DesignTokens.surfaceLowest, Qt.color("#FFFFFF"));
+
+            PreferencesController.theme = "system";
+            compare(PreferencesController.theme, "system");
+
+            const origOverview = PreferencesController.showOverviewBar;
+            PreferencesController.showOverviewBar = !origOverview;
+            compare(PreferencesController.showOverviewBar, !origOverview);
+            PreferencesController.showOverviewBar = origOverview;
 
             PreferencesController.theme = "dark";
             tryCompare(DesignTokens, "isDark", true);

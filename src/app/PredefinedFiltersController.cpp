@@ -127,16 +127,16 @@ void PredefinedFiltersController::setInstance(PredefinedFiltersController* insta
 }
 
 PredefinedFiltersController*
-PredefinedFiltersController::create(QQmlEngine* /*qmlEngine*/,
+PredefinedFiltersController::create(QQmlEngine* qmlEngine,
                                     // cppcheck-suppress constParameterPointer
                                     QJSEngine* jsEngine) {
-    if (s_instance == nullptr) {
-        s_instance = new PredefinedFiltersController();
+    if (s_instance != nullptr) {
+        if (jsEngine != nullptr) {
+            QJSEngine::setObjectOwnership(s_instance, QJSEngine::CppOwnership);
+        }
+        return s_instance;
     }
-    if (jsEngine != nullptr) {
-        QJSEngine::setObjectOwnership(s_instance, QJSEngine::CppOwnership);
-    }
-    return s_instance;
+    return new PredefinedFiltersController(qmlEngine);
 }
 
 void PredefinedFiltersController::setOpenPathFn(OpenPathFn fn) {
@@ -175,10 +175,41 @@ void PredefinedFiltersController::reloadFromStore() {
     if (m_configStore == nullptr) {
         return;
     }
-    m_config = m_configStore->currentConfig();
-    emit filtersChanged();
-    emit favoritesChanged();
-    emit cacheStatsChanged();
+    const AppConfig next = m_configStore->currentConfig();
+    bool filtersModified = (next.predefinedFilters.size() != m_config.predefinedFilters.size());
+    if (!filtersModified) {
+        for (qsizetype i = 0; i < next.predefinedFilters.size(); ++i) {
+            const auto& a = next.predefinedFilters.at(i);
+            const auto& b = m_config.predefinedFilters.at(i);
+            if (a.id != b.id || a.name != b.name || a.pattern != b.pattern ||
+                a.isRegex != b.isRegex || a.caseSensitive != b.caseSensitive) {
+                filtersModified = true;
+                break;
+            }
+        }
+    }
+    bool favsModified = (next.favorites.size() != m_config.favorites.size());
+    if (!favsModified) {
+        for (qsizetype i = 0; i < next.favorites.size(); ++i) {
+            const auto& a = next.favorites.at(i);
+            const auto& b = m_config.favorites.at(i);
+            if (a.path != b.path || a.isArchive != b.isArchive) {
+                favsModified = true;
+                break;
+            }
+        }
+    }
+    const bool quotaModified = (next.archives.cacheQuotaGiB != m_config.archives.cacheQuotaGiB);
+    m_config = next;
+    if (filtersModified) {
+        emit filtersChanged();
+    }
+    if (favsModified) {
+        emit favoritesChanged();
+    }
+    if (quotaModified) {
+        emit cacheStatsChanged();
+    }
     refreshStagedArchives();
 }
 

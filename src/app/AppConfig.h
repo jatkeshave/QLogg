@@ -21,6 +21,7 @@ struct ViewConfig {
     int monoFontSizePx = 13;
     bool wrapLines = false;
     bool showLineNumbers = true;
+    bool showOverviewBar = true;
     double splitRatio = 0.65;
 };
 
@@ -78,6 +79,8 @@ struct AppConfig {
     ArchivesConfig archives;
     QMap<QString, QString> shortcuts;
     QList<HighlighterRuleSetConfig> highlighterSets;
+    QString activeHighlighterId;
+    bool highlighterDisabled = false;
     QList<PredefinedFilterConfig> predefinedFilters;
     QList<FavoriteEntryConfig> favorites;
 

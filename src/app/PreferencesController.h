@@ -42,6 +42,8 @@ class PreferencesController : public QObject {
     Q_PROPERTY(bool wrapLines READ wrapLines WRITE setWrapLines NOTIFY settingsChanged)
     Q_PROPERTY(
         bool showLineNumbers READ showLineNumbers WRITE setShowLineNumbers NOTIFY settingsChanged)
+    Q_PROPERTY(
+        bool showOverviewBar READ showOverviewBar WRITE setShowOverviewBar NOTIFY settingsChanged)
     Q_PROPERTY(double splitRatio READ splitRatio WRITE setSplitRatio NOTIFY settingsChanged)
 
     // Category 3: Encoding & Tail
@@ -72,7 +74,8 @@ class PreferencesController : public QObject {
 public:
     using ApplySettingsFn = std::function<void(const AppConfig&)>;
 
-    explicit PreferencesController(QObject* parent = nullptr);
+    // No default argument: Qt 6.8 QML_SINGLETON ignores create() if default-constructible.
+    explicit PreferencesController(QObject* parent);
     explicit PreferencesController(ConfigStore& configStore, ApplySettingsFn applyCallback = {},
                                    QObject* parent = nullptr);
     ~PreferencesController() override;
@@ -118,9 +121,7 @@ public:
     }
     void setTheme(const QString& theme);
 
-    bool isDarkTheme() const noexcept {
-        return m_config.view.theme != QLatin1String("light");
-    }
+    bool isDarkTheme() const noexcept;
 
     int monoFontSizePx() const noexcept {
         return m_config.view.monoFontSizePx;
@@ -136,6 +137,11 @@ public:
         return m_config.view.showLineNumbers;
     }
     void setShowLineNumbers(bool show);
+
+    bool showOverviewBar() const noexcept {
+        return m_config.view.showOverviewBar;
+    }
+    void setShowOverviewBar(bool show);
 
     double splitRatio() const noexcept {
         return m_config.view.splitRatio;

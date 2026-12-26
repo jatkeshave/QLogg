@@ -10,6 +10,9 @@ import QtQuick.Layouts
 Rectangle {
     id: root
 
+    property int activeScreen: 0
+    property string contextLeftText: ""
+    property string contextRightText: ""
     property string fileSummary: ""
     property string lineCountText: qsTr("0 lines")
     property string cursorText: qsTr("Ln 1, Col 1")
@@ -32,11 +35,13 @@ Rectangle {
         color: DesignTokens.outline
     }
 
+    // Screen 0 (Main Log Viewer): 7-slot high-density status bar
     RowLayout {
         anchors.fill: parent
-        anchors.leftMargin: DesignTokens.space8
-        anchors.rightMargin: DesignTokens.space8
+        anchors.leftMargin: DesignTokens.space12
+        anchors.rightMargin: DesignTokens.space12
         spacing: 0
+        visible: root.activeScreen === 0
 
         // Slot 1: path / file size (elided-middle flex)
         Text {
@@ -52,13 +57,16 @@ Rectangle {
 
         Rectangle {
             Layout.preferredWidth: 1
-            Layout.preferredHeight: 16
+            Layout.preferredHeight: 14
             color: DesignTokens.outline
         }
 
-        // Slot 2: lines (110 px)
+        // Slot 2: lines (auto-sized with 120 px floor)
         Text {
-            Layout.preferredWidth: 110
+            id: linesLabel
+
+            Layout.minimumWidth: 120
+            Layout.preferredWidth: Math.max(120, linesLabel.implicitWidth + 16)
             text: root.lineCountText
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
@@ -70,13 +78,16 @@ Rectangle {
 
         Rectangle {
             Layout.preferredWidth: 1
-            Layout.preferredHeight: 16
+            Layout.preferredHeight: 14
             color: DesignTokens.outline
         }
 
-        // Slot 3: cursor (96 px)
+        // Slot 3: cursor (auto-sized with 132 px floor)
         Text {
-            Layout.preferredWidth: 96
+            id: cursorLabel
+
+            Layout.minimumWidth: 132
+            Layout.preferredWidth: Math.max(132, cursorLabel.implicitWidth + 16)
             text: root.cursorText
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
@@ -88,7 +99,7 @@ Rectangle {
 
         Rectangle {
             Layout.preferredWidth: 1
-            Layout.preferredHeight: 16
+            Layout.preferredHeight: 14
             color: DesignTokens.outline
         }
 
@@ -150,7 +161,7 @@ Rectangle {
 
         Rectangle {
             Layout.preferredWidth: 1
-            Layout.preferredHeight: 16
+            Layout.preferredHeight: 14
             color: DesignTokens.outline
         }
 
@@ -169,7 +180,7 @@ Rectangle {
 
         Rectangle {
             Layout.preferredWidth: 1
-            Layout.preferredHeight: 16
+            Layout.preferredHeight: 14
             color: DesignTokens.outline
         }
 
@@ -188,7 +199,7 @@ Rectangle {
 
         Rectangle {
             Layout.preferredWidth: 1
-            Layout.preferredHeight: 16
+            Layout.preferredHeight: 14
             color: DesignTokens.outline
         }
 
@@ -201,8 +212,36 @@ Rectangle {
             font.family: DesignTokens.fontMono
             font.pixelSize: 11
             font.weight: root.followTail ? Font.DemiBold : Font.Normal
-            color: root.followTail ? DesignTokens.liveBadgeBg : DesignTokens.textSecondary
+            color: root.followTail ? DesignTokens.successContainerFg : DesignTokens.textSecondary
             elide: Text.ElideRight
+        }
+    }
+
+    // Screens 1–4: Stitch-style contextual left/right status bar
+    RowLayout {
+        anchors.fill: parent
+        anchors.leftMargin: DesignTokens.space16
+        anchors.rightMargin: DesignTokens.space16
+        spacing: DesignTokens.space16
+        visible: root.activeScreen !== 0
+
+        Text {
+            Layout.fillWidth: true
+            text: root.contextLeftText
+            font.family: DesignTokens.fontUi
+            font.pixelSize: DesignTokens.fontSizeLabel
+            color: DesignTokens.textSecondary
+            elide: Text.ElideRight
+            verticalAlignment: Text.AlignVCenter
+        }
+
+        Text {
+            text: root.contextRightText
+            font.family: DesignTokens.fontMono
+            font.pixelSize: 11
+            color: DesignTokens.textSecondary
+            elide: Text.ElideRight
+            verticalAlignment: Text.AlignVCenter
         }
     }
 }

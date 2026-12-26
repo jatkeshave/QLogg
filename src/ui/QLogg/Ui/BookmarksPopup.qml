@@ -5,7 +5,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Effects
 import QtQuick.Layouts
 
 Popup {
@@ -16,16 +15,16 @@ Popup {
     signal removeBookmark(double zeroBasedLine)
     signal clearAllBookmarks
 
-    width: 300
-    height: Math.min(360, Math.max(120, contentColumn.implicitHeight + DesignTokens.space24))
-    padding: DesignTokens.space12
+    width: 320
+    height: Math.min(380, Math.max(132, contentColumn.implicitHeight + DesignTokens.space32))
+    padding: DesignTokens.space16
     modal: false
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     background: Rectangle {
-        radius: DesignTokens.radiusMd
-        color: DesignTokens.surfaceBase
+        radius: DesignTokens.radiusLg
+        color: DesignTokens.surfaceLowest
         border.width: 1
         border.color: DesignTokens.outline
     }
@@ -34,29 +33,37 @@ Popup {
         id: contentColumn
 
         anchors.fill: parent
-        spacing: DesignTokens.space8
+        spacing: DesignTokens.space12
 
         RowLayout {
             Layout.fillWidth: true
+            spacing: DesignTokens.space8
 
-            Label {
+            Text {
                 Layout.fillWidth: true
                 text: qsTr("Bookmarks (%1)").arg(root.bookmarks.length)
-                font.family: DesignTokens.fontUi
-                font.pixelSize: DesignTokens.fontSizeTitle
-                font.weight: Font.DemiBold
+                font.family: DesignTokens.fontDisplay
+                font.pixelSize: DesignTokens.fontSizeTitleLg
+                font.weight: DesignTokens.fontWeightTitle
                 color: DesignTokens.textPrimary
             }
 
-            Button {
+            QLoggButton {
                 text: qsTr("Clear all")
+                variant: "ghost"
+                compact: true
                 enabled: root.bookmarks.length > 0
-                flat: true
                 onClicked: root.clearAllBookmarks()
             }
         }
 
-        Label {
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 1
+            color: DesignTokens.outline
+        }
+
+        Text {
             Layout.fillWidth: true
             visible: root.bookmarks.length === 0
             text: qsTr("No bookmarks in this tab. Press Ctrl+B to bookmark the current line.")
@@ -71,9 +78,10 @@ Popup {
 
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.preferredHeight: Math.min(240, root.bookmarks.length * 36)
+            Layout.preferredHeight: Math.min(240, root.bookmarks.length * 38)
             visible: root.bookmarks.length > 0
             clip: true
+            spacing: 2
             model: root.bookmarks
 
             delegate: ItemDelegate {
@@ -82,7 +90,12 @@ Popup {
                 required property double modelData
 
                 width: bookmarkList.width
-                height: 34
+                height: 36
+
+                background: Rectangle {
+                    radius: DesignTokens.radiusSm
+                    color: bookmarkRow.hovered ? DesignTokens.surfaceLow : "transparent"
+                }
 
                 onClicked: {
                     root.jumpToBookmark(bookmarkRow.modelData);
@@ -92,42 +105,21 @@ Popup {
                 contentItem: RowLayout {
                     spacing: DesignTokens.space8
 
-                    Label {
+                    Text {
                         Layout.fillWidth: true
                         text: qsTr("Line %1").arg(bookmarkRow.modelData + 1)
                         font.family: DesignTokens.fontMono
-                        font.pixelSize: DesignTokens.fontSizeLabel
+                        font.pixelSize: DesignTokens.fontSizeMonoSm
                         color: DesignTokens.textPrimary
+                        verticalAlignment: Text.AlignVCenter
                     }
 
-                    ToolButton {
+                    QLoggIconButton {
+                        iconSource: "qrc:/qt/qml/QLogg/Ui/assets/icons/delete.svg"
+                        iconSize: 15
+                        destructiveHover: true
                         Accessible.name: qsTr("Delete bookmark at line %1").arg(bookmarkRow.modelData + 1)
                         onClicked: root.removeBookmark(bookmarkRow.modelData)
-
-                        contentItem: Item {
-                            implicitWidth: 16
-                            implicitHeight: 16
-
-                            Image {
-                                id: delIcon
-
-                                anchors.centerIn: parent
-                                width: 16
-                                height: 16
-                                source: "qrc:/qt/qml/QLogg/Ui/assets/icons/delete.svg"
-                                sourceSize: Qt.size(16, 16)
-                                visible: false
-                                Accessible.ignored: true
-                            }
-
-                            MultiEffect {
-                                anchors.fill: delIcon
-                                source: delIcon
-                                colorization: 1.0
-                                colorizationColor: DesignTokens.textSecondary
-                                Accessible.ignored: true
-                            }
-                        }
                     }
                 }
             }

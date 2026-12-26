@@ -10,8 +10,10 @@
 
 #include <QCoreApplication>
 #include <QFile>
+#include <QGuiApplication>
 #include <QKeyCombination>
 #include <QKeySequence>
+#include <QStyleHints>
 #include <QVariantMap>
 
 #include <utility>
@@ -62,7 +64,15 @@ PreferencesController::PreferencesController(QObject* parent)
     : QObject(parent), m_config(AppConfig::defaults()),
       m_stagingDirectoryPath(
           QString::fromStdString(qlogg::core::StagingDir::defaultBaseDir().string())),
-      m_thirdPartyNoticesText(loadThirdPartyNoticesText()) {}
+      m_thirdPartyNoticesText(loadThirdPartyNoticesText()) {
+    if (QStyleHints* hints = QGuiApplication::styleHints(); hints != nullptr) {
+        connect(hints, &QStyleHints::colorSchemeChanged, this, [this](Qt::ColorScheme) {
+            if (m_config.view.theme == QLatin1String("system")) {
+                emit themeChanged();
+            }
+        });
+    }
+}
 
 PreferencesController::PreferencesController(ConfigStore& configStore,
                                              ApplySettingsFn applyCallback, QObject* parent)
@@ -71,7 +81,15 @@ PreferencesController::PreferencesController(ConfigStore& configStore,
       m_configWarningMessage(configStore.lastLoadStatus().warningMessage),
       m_stagingDirectoryPath(
           QString::fromStdString(qlogg::core::StagingDir::defaultBaseDir().string())),
-      m_thirdPartyNoticesText(loadThirdPartyNoticesText()) {}
+      m_thirdPartyNoticesText(loadThirdPartyNoticesText()) {
+    if (QStyleHints* hints = QGuiApplication::styleHints(); hints != nullptr) {
+        connect(hints, &QStyleHints::colorSchemeChanged, this, [this](Qt::ColorScheme) {
+            if (m_config.view.theme == QLatin1String("system")) {
+                emit themeChanged();
+            }
+        });
+    }
+}
 
 PreferencesController::~PreferencesController() {
     if (s_instance == this) {
@@ -185,6 +203,21 @@ void PreferencesController::setTheme(const QString& theme) {
     emit settingsChanged();
 }
 
+bool PreferencesController::isDarkTheme() const noexcept {
+    if (m_config.view.theme == QLatin1String("light")) {
+        return false;
+    }
+    if (m_config.view.theme == QLatin1String("system")) {
+        if (const QStyleHints* hints = QGuiApplication::styleHints(); hints != nullptr) {
+            if (hints->colorScheme() == Qt::ColorScheme::Light) {
+                return false;
+            }
+        }
+        return true;
+    }
+    return true;
+}
+
 void PreferencesController::setMonoFontSizePx(int px) {
     const int clamped = ConfigStore::clampMonoFontSizePx(px);
     if (m_config.view.monoFontSizePx == clamped) {
@@ -209,6 +242,15 @@ void PreferencesController::setShowLineNumbers(bool show) {
         return;
     }
     m_config.view.showLineNumbers = show;
+    persistAndApply();
+    emit settingsChanged();
+}
+
+void PreferencesController::setShowOverviewBar(bool show) {
+    if (m_config.view.showOverviewBar == show) {
+        return;
+    }
+    m_config.view.showOverviewBar = show;
     persistAndApply();
     emit settingsChanged();
 }

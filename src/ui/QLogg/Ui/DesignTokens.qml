@@ -9,23 +9,38 @@ QtObject {
 
     property bool isDark: true
 
-    // Surface and container tokens (Stitch QLogg — Material 3 §5.2)
+    // Surface and container tokens (Stitch QLogg — Material 3)
     readonly property color surface: root.isDark ? "#031427" : "#F8F9FF"
-    readonly property color surfaceLow: root.isDark ? "#081C33" : "#F0F3FA"
-    readonly property color surfaceBase: root.isDark ? "#0D233D" : "#E9EEF7"
-    readonly property color surfaceHigh: root.isDark ? "#142B47" : "#E1E8F2"
-    readonly property color surfaceHighest: root.isDark ? "#1C3554" : "#D8E1ED"
+    readonly property color surfaceLowest: root.isDark ? "#000F21" : "#FFFFFF"
+    readonly property color surfaceLow: root.isDark ? "#0B1C30" : "#EFF4FF"
+    readonly property color surfaceBase: root.isDark ? "#102034" : "#E5EEFF"
+    readonly property color surfaceHigh: root.isDark ? "#1B2B3F" : "#DCE9FF"
+    readonly property color surfaceHighest: root.isDark ? "#26364A" : "#D3E4FE"
+    readonly property color surfaceVariant: root.isDark ? "#5B403D" : "#FFDAD6"
 
     // Brand and accent tokens
     readonly property color primary: root.isDark ? "#FFB4AB" : "#93000B"
     readonly property color onPrimary: root.isDark ? "#690005" : "#FFFFFF"
+    readonly property color primaryContainer: "#B91C1C"
+    readonly property color primaryContainerFg: "#FFCDC7"
     readonly property color secondary: root.isDark ? "#94CCFF" : "#006399"
-    readonly property color onSecondary: root.isDark ? "#003353" : "#FFFFFF"
+    readonly property color onSecondary: root.isDark ? "#003352" : "#FFFFFF"
+    readonly property color secondaryContainer: root.isDark ? "#0168A0" : "#7BC2FF"
+    readonly property color secondaryContainerFg: root.isDark ? "#C9E3FF" : "#004F7B"
+    readonly property color tertiary: root.isDark ? "#A0CAFF" : "#00497F"
+
+    // Error and success container tokens
+    readonly property color error: root.isDark ? "#FFB4AB" : "#BA1A1A"
+    readonly property color errorFg: root.isDark ? "#690005" : "#FFFFFF"
+    readonly property color errorContainer: root.isDark ? "#93000A" : "#FFDAD6"
+    readonly property color errorContainerFg: root.isDark ? "#FFDAD6" : "#93000A"
+    readonly property color successContainer: root.isDark ? "#052E16" : "#DCFCE7"
+    readonly property color successContainerFg: root.isDark ? "#86EFAC" : "#14532D"
 
     // Text and outline tokens
-    readonly property color textPrimary: root.isDark ? "#E5E7EB" : "#111827"
-    readonly property color textSecondary: root.isDark ? "#9CA3AF" : "#4B5563"
-    readonly property color outline: root.isDark ? "#243B55" : "#CBD5E1"
+    readonly property color textPrimary: root.isDark ? "#D3E4FE" : "#0B1C30"
+    readonly property color textSecondary: root.isDark ? "#9FB3CC" : "#5B403D"
+    readonly property color outline: root.isDark ? "#2A3E58" : "#D6C2BF"
 
     // Log severity tokens
     readonly property color severityError: root.isDark ? "#FCA5A5" : "#B91C1C"
@@ -59,11 +74,14 @@ QtObject {
     readonly property int lineHeightDisplay: 32
     readonly property int fontWeightDisplay: Font.DemiBold
 
+    readonly property int fontSizeHeadlineMd: 20
     readonly property int fontSizeHeadline: 18
     readonly property int lineHeightHeadline: 24
     readonly property int fontWeightHeadline: Font.DemiBold
 
+    readonly property int fontSizeTitleLg: 16
     readonly property int fontSizeTitle: 15
+    readonly property int fontSizeTitleMd: 14
     readonly property int lineHeightTitle: 20
     readonly property int fontWeightTitle: Font.DemiBold
 
@@ -76,6 +94,7 @@ QtObject {
     readonly property int fontWeightLabel: Font.Medium
 
     readonly property int fontSizeMono: 13
+    readonly property int fontSizeMonoSm: 12
     readonly property int lineHeightMono: 20
     readonly property int fontWeightMono: Font.Normal
 

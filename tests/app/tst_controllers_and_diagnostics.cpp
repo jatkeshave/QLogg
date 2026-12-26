@@ -4,8 +4,11 @@
 #include "ApplicationController.h"
 #include "ConfigStore.h"
 #include "DiagnosticsReporter.h"
+#include "HighlightersController.h"
 #include "LogTabController.h"
+#include "PredefinedFiltersController.h"
 #include "PreferencesController.h"
+#include "ScratchpadPipelineController.h"
 #include "SearchController.h"
 
 #include "qlogg/core/ChunkCacheCoordinator.h"
@@ -26,7 +29,16 @@
 
 #include <functional>
 #include <limits>
+#include <type_traits>
 #include <unistd.h>
+
+// Qt 6.8 QQmlPrivate::singletonConstructionMode() prefers default construction over create().
+static_assert(!std::is_default_constructible_v<qlogg::app::ApplicationController>);
+static_assert(!std::is_default_constructible_v<qlogg::app::PreferencesController>);
+static_assert(!std::is_default_constructible_v<qlogg::app::HighlightersController>);
+static_assert(!std::is_default_constructible_v<qlogg::app::PredefinedFiltersController>);
+static_assert(!std::is_default_constructible_v<qlogg::app::ScratchpadPipelineController>);
+static_assert(!std::is_default_constructible_v<qlogg::app::DiagnosticsReporter>);
 
 using qlogg::app::AppConfig;
 using qlogg::app::ApplicationController;
@@ -188,7 +200,7 @@ private slots:
 
         // Default-constructed reporter (null cache / null config) + setter / singleton coverage.
         {
-            DiagnosticsReporter standalone;
+            DiagnosticsReporter standalone(nullptr);
             DiagnosticsReporter::setInstance(&standalone);
             QCOMPARE(DiagnosticsReporter::instance(), &standalone);
             QCOMPARE(DiagnosticsReporter::create(nullptr, nullptr), &standalone);
@@ -679,7 +691,7 @@ private slots:
 
         // Standalone PreferencesController helpers & singleton
         {
-            PreferencesController standalone;
+            PreferencesController standalone(nullptr);
             PreferencesController::setInstance(&standalone);
             QCOMPARE(PreferencesController::instance(), &standalone);
             QCOMPARE(PreferencesController::create(nullptr, nullptr), &standalone);

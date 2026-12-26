@@ -4,7 +4,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls
+import QtQuick.Controls.Basic
 import QtQuick.Dialogs
 import QtQuick.Effects
 import QtQuick.Layouts
@@ -42,6 +42,102 @@ Item {
         }
     }
 
+    component StyledMenu: Menu {
+        id: menuRoot
+
+        background: Rectangle {
+            implicitWidth: 200
+            radius: DesignTokens.radiusMd
+            color: DesignTokens.surfaceLowest
+            border.width: 1
+            border.color: DesignTokens.outline
+        }
+    }
+
+    component StyledMenuItem: MenuItem {
+        id: itemRoot
+
+        implicitHeight: 34
+
+        background: Rectangle {
+            color: itemRoot.highlighted ? DesignTokens.surfaceHigh : "transparent"
+            radius: DesignTokens.radiusSm
+        }
+
+        contentItem: Text {
+            leftPadding: itemRoot.checkable ? 24 : DesignTokens.space8
+            rightPadding: DesignTokens.space8
+            text: itemRoot.text
+            font.family: DesignTokens.fontUi
+            font.pixelSize: DesignTokens.fontSizeLabel
+            font.weight: itemRoot.checked ? Font.DemiBold : Font.Normal
+            color: itemRoot.checked ? DesignTokens.primary : DesignTokens.textPrimary
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+        }
+
+        indicator: Item {
+            visible: itemRoot.checkable && itemRoot.checked
+            x: DesignTokens.space8
+            anchors.verticalCenter: parent.verticalCenter
+            width: 14
+            height: 14
+
+            Image {
+                id: checkImg
+
+                anchors.fill: parent
+                source: "qrc:/qt/qml/QLogg/Ui/assets/icons/check.svg"
+                sourceSize: Qt.size(14, 14)
+                visible: false
+                Accessible.ignored: true
+            }
+
+            MultiEffect {
+                anchors.fill: checkImg
+                source: checkImg
+                colorization: 1.0
+                colorizationColor: DesignTokens.primary
+                Accessible.ignored: true
+            }
+        }
+    }
+
+    component StyledDialog: Dialog {
+        id: dlgRoot
+
+        modal: true
+        anchors.centerIn: Overlay.overlay
+        padding: DesignTokens.space20
+
+        background: Rectangle {
+            radius: DesignTokens.radiusLg
+            color: DesignTokens.surfaceLowest
+            border.width: 1
+            border.color: DesignTokens.outline
+        }
+
+        header: Item {
+            implicitHeight: dlgTitle.implicitHeight + DesignTokens.space24
+
+            Text {
+                id: dlgTitle
+
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.leftMargin: DesignTokens.space20
+                anchors.rightMargin: DesignTokens.space20
+                anchors.bottomMargin: DesignTokens.space8
+                text: dlgRoot.title
+                font.family: DesignTokens.fontDisplay
+                font.pixelSize: DesignTokens.fontSizeTitleLg
+                font.weight: DesignTokens.fontWeightTitle
+                color: DesignTokens.textPrimary
+            }
+        }
+    }
+
     Connections {
         target: root.activeTab
 
@@ -71,122 +167,12 @@ Item {
         anchors.fill: parent
         spacing: 0
 
-        // Tab strip
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 36
-            color: DesignTokens.surfaceLow
-            visible: ApplicationController.tabCount > 0
-
-            Rectangle {
-                anchors.bottom: parent.bottom
-                anchors.left: parent.left
-                anchors.right: parent.right
-                height: 1
-                color: DesignTokens.outline
-            }
-
-            ListView {
-                id: tabStrip
-
-                anchors.fill: parent
-                orientation: ListView.Horizontal
-                clip: true
-                model: ApplicationController.tabs
-
-                delegate: Rectangle {
-                    id: tabItem
-
-                    required property var modelData
-                    required property int index
-                    readonly property bool isActive: index === ApplicationController.activeTabIndex
-
-                    width: Math.min(240, Math.max(120, tabLabel.implicitWidth + 52))
-                    height: tabStrip.height
-                    color: tabItem.isActive ? DesignTokens.surface : (tabMouse.containsMouse ? DesignTokens.surfaceHigh : DesignTokens.surfaceLow)
-
-                    Rectangle {
-                        anchors.bottom: parent.bottom
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        height: 2
-                        color: DesignTokens.secondary
-                        visible: tabItem.isActive
-                    }
-
-                    Rectangle {
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        anchors.bottom: parent.bottom
-                        width: 1
-                        color: DesignTokens.outline
-                    }
-
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: DesignTokens.space8
-                        anchors.rightMargin: DesignTokens.space4
-                        spacing: DesignTokens.space4
-
-                        Text {
-                            id: tabLabel
-
-                            Layout.fillWidth: true
-                            text: tabItem.modelData ? tabItem.modelData.displayName : ""
-                            elide: Text.ElideMiddle
-                            font.family: DesignTokens.fontUi
-                            font.pixelSize: DesignTokens.fontSizeLabel
-                            font.weight: tabItem.isActive ? Font.DemiBold : Font.Normal
-                            color: tabItem.isActive ? DesignTokens.textPrimary : DesignTokens.textSecondary
-                            verticalAlignment: Text.AlignVCenter
-                        }
-
-                        ToolButton {
-                            Layout.preferredWidth: 22
-                            Layout.preferredHeight: 22
-                            Accessible.name: qsTr("Close tab %1").arg(tabItem.modelData ? tabItem.modelData.displayName : "")
-                            onClicked: ApplicationController.closeTab(tabItem.index)
-
-                            Image {
-                                id: tabCloseIcon
-
-                                anchors.centerIn: parent
-                                width: 14
-                                height: 14
-                                source: "qrc:/qt/qml/QLogg/Ui/assets/icons/close.svg"
-                                sourceSize: Qt.size(14, 14)
-                                visible: false
-                                Accessible.ignored: true
-                            }
-
-                            MultiEffect {
-                                anchors.fill: tabCloseIcon
-                                source: tabCloseIcon
-                                colorization: 1.0
-                                colorizationColor: DesignTokens.textSecondary
-                                Accessible.ignored: true
-                            }
-                        }
-                    }
-
-                    MouseArea {
-                        id: tabMouse
-
-                        anchors.fill: parent
-                        anchors.rightMargin: 28
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: ApplicationController.activeTabIndex = tabItem.index
-                    }
-                }
-            }
-        }
-
-        // Toolbar
+        // File tabs header bar (Stitch top-border crimson active tab + path readout)
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 40
-            color: DesignTokens.surfaceBase
+            color: DesignTokens.surfaceLow
+            visible: ApplicationController.tabCount > 0
 
             Rectangle {
                 anchors.bottom: parent.bottom
@@ -199,22 +185,216 @@ Item {
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: DesignTokens.space8
-                anchors.rightMargin: DesignTokens.space8
+                anchors.rightMargin: DesignTokens.space12
                 spacing: DesignTokens.space8
 
-                Button {
+                ListView {
+                    id: tabStrip
+
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    orientation: ListView.Horizontal
+                    spacing: DesignTokens.space4
+                    clip: true
+                    model: ApplicationController.tabs
+
+                    footer: Item {
+                        width: 36
+                        height: tabStrip.height
+
+                        QLoggIconButton {
+                            anchors.centerIn: parent
+                            iconSource: "qrc:/qt/qml/QLogg/Ui/assets/icons/add.svg"
+                            iconSize: 18
+                            circular: true
+                            Accessible.name: qsTr("Open log file")
+                            onClicked: openDialog.open()
+                        }
+                    }
+
+                    delegate: Rectangle {
+                        id: tabItem
+
+                        required property var modelData
+                        required property int index
+                        readonly property bool isActive: tabItem.index === ApplicationController.activeTabIndex
+                        readonly property bool isArchive: tabItem.modelData ? Boolean(tabItem.modelData.isArchive) : false
+
+                        width: Math.min(250, Math.max(128, tabLabel.implicitWidth + 68))
+                        height: tabStrip.height - 4
+                        y: 4
+                        radius: DesignTokens.radiusSm
+                        color: tabItem.isActive ? DesignTokens.surfaceLowest : (tabMouse.containsMouse ? DesignTokens.surfaceBase : "transparent")
+
+                        // Square off bottom corners visually so active tab merges into toolbar
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            height: 6
+                            color: tabItem.isActive ? DesignTokens.surfaceLowest : "transparent"
+                            visible: tabItem.isActive
+                        }
+
+                        // Stitch top 2 px primary indicator on active tab
+                        Rectangle {
+                            anchors.top: parent.top
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            height: 2
+                            color: DesignTokens.primary
+                            visible: tabItem.isActive
+                        }
+
+                        // Subtle outline for active tab sides
+                        Rectangle {
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            anchors.left: parent.left
+                            width: 1
+                            color: DesignTokens.outline
+                            visible: tabItem.isActive
+                        }
+
+                        Rectangle {
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            anchors.right: parent.right
+                            width: 1
+                            color: DesignTokens.outline
+                            visible: tabItem.isActive
+                        }
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: DesignTokens.space12
+                            anchors.rightMargin: DesignTokens.space4
+                            spacing: 6
+
+                            Rectangle {
+                                visible: tabItem.isActive && !tabItem.isArchive
+                                Layout.preferredWidth: 8
+                                Layout.preferredHeight: 8
+                                radius: 4
+                                color: DesignTokens.primary
+                                Accessible.ignored: true
+                            }
+
+                            Item {
+                                visible: tabItem.isArchive
+                                Layout.preferredWidth: 15
+                                Layout.preferredHeight: 15
+
+                                Image {
+                                    id: tabArchIcon
+
+                                    anchors.fill: parent
+                                    source: "qrc:/qt/qml/QLogg/Ui/assets/icons/archive.svg"
+                                    sourceSize: Qt.size(15, 15)
+                                    visible: false
+                                    Accessible.ignored: true
+                                }
+
+                                MultiEffect {
+                                    anchors.fill: tabArchIcon
+                                    source: tabArchIcon
+                                    colorization: 1.0
+                                    colorizationColor: tabItem.isActive ? DesignTokens.primary : DesignTokens.textSecondary
+                                    Accessible.ignored: true
+                                }
+                            }
+
+                            Text {
+                                id: tabLabel
+
+                                Layout.fillWidth: true
+                                text: tabItem.modelData ? tabItem.modelData.displayName : ""
+                                elide: Text.ElideMiddle
+                                font.family: DesignTokens.fontUi
+                                font.pixelSize: DesignTokens.fontSizeLabel
+                                font.weight: tabItem.isActive ? Font.DemiBold : Font.Medium
+                                color: tabItem.isActive ? DesignTokens.textPrimary : DesignTokens.textSecondary
+                                verticalAlignment: Text.AlignVCenter
+                            }
+
+                            QLoggIconButton {
+                                Layout.preferredWidth: 22
+                                Layout.preferredHeight: 22
+                                iconSource: "qrc:/qt/qml/QLogg/Ui/assets/icons/close.svg"
+                                iconSize: 14
+                                circular: true
+                                Accessible.name: qsTr("Close tab %1").arg(tabItem.modelData ? tabItem.modelData.displayName : "")
+                                onClicked: ApplicationController.closeTab(tabItem.index)
+                            }
+                        }
+
+                        MouseArea {
+                            id: tabMouse
+
+                            anchors.fill: parent
+                            anchors.rightMargin: 28
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: ApplicationController.activeTabIndex = tabItem.index
+                        }
+                    }
+                }
+
+                // Active file full path readout (right-aligned, Stitch style)
+                Text {
+                    Layout.maximumWidth: 360
+                    visible: root.activeTab !== null
+                    text: root.activeTab ? root.activeTab.filePath : ""
+                    elide: Text.ElideMiddle
+                    font.family: DesignTokens.fontMono
+                    font.pixelSize: DesignTokens.fontSizeMonoSm
+                    color: DesignTokens.textSecondary
+                    verticalAlignment: Text.AlignVCenter
+                }
+            }
+        }
+
+        // Action toolbar (surfaceLowest with styled QLoggButton icons)
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 46
+            color: DesignTokens.surfaceLowest
+
+            Rectangle {
+                anchors.bottom: parent.bottom
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: 1
+                color: DesignTokens.outline
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: DesignTokens.space16
+                anchors.rightMargin: DesignTokens.space16
+                spacing: DesignTokens.space8
+
+                QLoggButton {
                     text: qsTr("Open")
-                    flat: true
+                    variant: "outlined"
+                    iconSource: "qrc:/qt/qml/QLogg/Ui/assets/icons/open.svg"
+                    compact: true
                     Accessible.name: qsTr("Open log file")
                     onClicked: openDialog.open()
                 }
 
-                Button {
+                QLoggButton {
+                    readonly property bool tailOn: root.activeTab ? root.activeTab.followTail : false
+
                     text: qsTr("Follow tail")
+                    variant: tailOn ? "tonal" : "outlined"
+                    pill: true
                     checkable: true
-                    checked: root.activeTab ? root.activeTab.followTail : false
+                    checked: tailOn
+                    active: tailOn
                     enabled: root.activeTab !== null
-                    flat: true
+                    iconSource: "qrc:/qt/qml/QLogg/Ui/assets/icons/tail.svg"
+                    compact: true
                     Accessible.name: qsTr("Toggle follow tail")
                     onClicked: {
                         if (root.activeTab) {
@@ -223,22 +403,33 @@ Item {
                     }
                 }
 
-                Button {
+                QLoggButton {
                     id: bookmarksButton
 
-                    text: qsTr("Bookmarks")
+                    readonly property int bmCount: root.activeTab ? root.activeTab.bookmarks.length : 0
+
+                    text: bookmarksButton.bmCount > 0 ? qsTr("Bookmarks (%1)").arg(bookmarksButton.bmCount) : qsTr("Bookmarks")
+                    variant: "ghost"
                     enabled: root.activeTab !== null
-                    flat: true
+                    iconSource: "qrc:/qt/qml/QLogg/Ui/assets/icons/bookmark-filled.svg"
+                    hasIconTint: root.activeTab !== null
+                    iconTint: DesignTokens.primary
+                    compact: true
                     Accessible.name: qsTr("Open bookmarks popup")
                     onClicked: bookmarksPopup.open()
                 }
 
-                Button {
+                QLoggButton {
+                    readonly property bool wrapOn: root.activeTab ? root.activeTab.wrapLines : false
+
                     text: qsTr("Wrap")
+                    variant: wrapOn ? "tonal" : "ghost"
                     checkable: true
-                    checked: root.activeTab ? root.activeTab.wrapLines : false
+                    checked: wrapOn
+                    active: wrapOn
                     enabled: root.activeTab !== null
-                    flat: true
+                    iconSource: "qrc:/qt/qml/QLogg/Ui/assets/icons/wrap.svg"
+                    compact: true
                     Accessible.name: qsTr("Toggle soft line wrapping")
                     onClicked: {
                         if (root.activeTab) {
@@ -247,66 +438,120 @@ Item {
                     }
                 }
 
-                Button {
-                    id: highlighterButton
-
-                    readonly property string setName: ApplicationController.activeHighlighterName
-
-                    text: highlighterButton.setName.length > 0 ? qsTr("Highlighter: %1").arg(highlighterButton.setName) : qsTr("Highlighter: Off")
-                    flat: true
-                    Accessible.role: Accessible.ButtonMenu
-                    Accessible.name: highlighterButton.setName.length > 0 ? qsTr("Highlighter rule set: %1").arg(highlighterButton.setName) : qsTr("Highlighter disabled")
-                    onClicked: highlighterMenu.open()
-
-                    Menu {
-                        id: highlighterMenu
-
-                        y: highlighterButton.height
-
-                        MenuItem {
-                            text: qsTr("None (disabled)")
-                            checkable: true
-                            checked: ApplicationController.activeHighlighterIndex < 0
-                            onTriggered: ApplicationController.setActiveHighlighterIndex(-1)
-                        }
-
-                        MenuSeparator {}
-
-                        Repeater {
-                            model: ApplicationController.highlighterSetNames
-
-                            delegate: MenuItem {
-                                id: highlighterItem
-
-                                required property string modelData
-                                required property int index
-
-                                text: highlighterItem.modelData
-                                checkable: true
-                                checked: highlighterItem.index === ApplicationController.activeHighlighterIndex
-                                onTriggered: ApplicationController.setActiveHighlighterIndex(highlighterItem.index)
-                            }
-                        }
-
-                        MenuSeparator {}
-
-                        MenuItem {
-                            text: qsTr("Configure highlighters…")
-                            onTriggered: ApplicationController.setActiveScreen(1)
-                        }
-                    }
-                }
-
                 Item {
                     Layout.fillWidth: true
                 }
 
-                Label {
+                // Highlighter dropdown (Stitch labeled right-side control)
+                RowLayout {
+                    spacing: 6
+
+                    Text {
+                        text: qsTr("Highlighter:")
+                        font.family: DesignTokens.fontUi
+                        font.pixelSize: DesignTokens.fontSizeLabel
+                        color: DesignTokens.textSecondary
+                    }
+
+                    QLoggButton {
+                        id: highlighterButton
+
+                        readonly property string setName: ApplicationController.activeHighlighterName
+
+                        text: highlighterButton.setName.length > 0 ? highlighterButton.setName : qsTr("Off")
+                        variant: "outlined"
+                        compact: true
+                        Accessible.role: Accessible.ButtonMenu
+                        Accessible.name: highlighterButton.setName.length > 0 ? qsTr("Highlighter rule set: %1").arg(highlighterButton.setName) : qsTr("Highlighter disabled")
+                        onClicked: highlighterMenu.open()
+
+                        StyledMenu {
+                            id: highlighterMenu
+
+                            y: highlighterButton.height + 4
+
+                            StyledMenuItem {
+                                text: qsTr("None (disabled)")
+                                checkable: true
+                                checked: ApplicationController.activeHighlighterIndex < 0
+                                onTriggered: ApplicationController.setActiveHighlighterIndex(-1)
+                            }
+
+                            MenuSeparator {}
+
+                            Repeater {
+                                model: ApplicationController.highlighterSetNames
+
+                                delegate: StyledMenuItem {
+                                    id: highlighterItem
+
+                                    required property string modelData
+                                    required property int index
+
+                                    text: highlighterItem.modelData
+                                    checkable: true
+                                    checked: highlighterItem.index === ApplicationController.activeHighlighterIndex
+                                    onTriggered: ApplicationController.setActiveHighlighterIndex(highlighterItem.index)
+                                }
+                            }
+
+                            MenuSeparator {}
+
+                            StyledMenuItem {
+                                text: qsTr("Configure highlighters…")
+                                onTriggered: ApplicationController.setActiveScreen(1)
+                            }
+                        }
+                    }
+                }
+
+                // Encoding dropdown (Stitch toolbar mirror of StatusBar slot)
+                RowLayout {
                     visible: root.activeTab !== null
-                    text: root.activeTab ? root.activeTab.encodingName : ""
-                    font.family: DesignTokens.fontUi
-                    font.pixelSize: DesignTokens.fontSizeLabel
-                    color: DesignTokens.textSecondary
+                    spacing: 6
+
+                    Text {
+                        text: qsTr("Encoding:")
+                        font.family: DesignTokens.fontUi
+                        font.pixelSize: DesignTokens.fontSizeLabel
+                        color: DesignTokens.textSecondary
+                    }
+
+                    QLoggButton {
+                        id: encodingToolbarButton
+
+                        text: root.activeTab ? root.activeTab.encodingName : "UTF-8"
+                        variant: "outlined"
+                        compact: true
+                        Accessible.role: Accessible.ButtonMenu
+                        Accessible.name: qsTr("Encoding: %1").arg(encodingToolbarButton.text)
+                        onClicked: toolbarEncodingMenu.open()
+
+                        StyledMenu {
+                            id: toolbarEncodingMenu
+
+                            y: encodingToolbarButton.height + 4
+
+                            Repeater {
+                                model: PreferencesController.availableEncodings
+
+                                delegate: StyledMenuItem {
+                                    id: encItem
+
+                                    required property string modelData
+
+                                    text: encItem.modelData
+                                    checkable: true
+                                    checked: root.activeTab !== null && root.activeTab.encodingName === encItem.modelData
+                                    onTriggered: {
+                                        if (root.activeTab) {
+                                            root.activeTab.setEncodingOverride(encItem.modelData);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -337,31 +582,53 @@ Item {
             color: DesignTokens.surface
             visible: ApplicationController.tabCount === 0
 
-            ColumnLayout {
+            QLoggCard {
                 anchors.centerIn: parent
-                spacing: DesignTokens.space16
+                width: Math.min(480, parent.width - 48)
+                cardPadding: DesignTokens.space32
+
+                Rectangle {
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.preferredWidth: 56
+                    Layout.preferredHeight: 56
+                    radius: DesignTokens.radiusMd
+                    color: DesignTokens.primary
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "Q"
+                        font.family: DesignTokens.fontDisplay
+                        font.pixelSize: 28
+                        font.weight: Font.Bold
+                        color: DesignTokens.onPrimary
+                    }
+                }
 
                 Text {
                     Layout.alignment: Qt.AlignHCenter
                     text: qsTr("QLogg")
                     font.family: DesignTokens.fontDisplay
-                    font.pixelSize: 32
+                    font.pixelSize: 28
                     font.weight: Font.Bold
                     color: DesignTokens.textPrimary
                 }
 
                 Text {
-                    Layout.alignment: Qt.AlignHCenter
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
                     text: qsTr("Open a log file or drop one here to inspect up to 4 GiB read-only.")
                     font.family: DesignTokens.fontUi
                     font.pixelSize: DesignTokens.fontSizeBody
                     color: DesignTokens.textSecondary
                 }
 
-                Button {
+                QLoggButton {
                     Layout.alignment: Qt.AlignHCenter
+                    Layout.topMargin: DesignTokens.space8
                     text: qsTr("Open Log File…")
-                    highlighted: true
+                    variant: "primary"
+                    iconSource: "qrc:/qt/qml/QLogg/Ui/assets/icons/open.svg"
                     onClicked: openDialog.open()
                 }
             }
@@ -376,10 +643,39 @@ Item {
             orientation: Qt.Vertical
             visible: ApplicationController.tabCount > 0
 
+            handle: Rectangle {
+                implicitHeight: 5
+                color: SplitHandle.hovered || SplitHandle.pressed ? DesignTokens.surfaceHigh : DesignTokens.surfaceLow
+
+                Rectangle {
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    height: 1
+                    color: DesignTokens.outline
+                }
+
+                Rectangle {
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    height: 1
+                    color: DesignTokens.outline
+                }
+
+                Rectangle {
+                    anchors.centerIn: parent
+                    width: 36
+                    height: 3
+                    radius: 2
+                    color: SplitHandle.hovered || SplitHandle.pressed ? DesignTokens.primary : DesignTokens.outline
+                }
+            }
+
             // Upper pane: full log viewport + 24px match overview bar
             Item {
                 SplitView.fillWidth: true
-                SplitView.preferredHeight: Math.max(180, splitView.height * 0.65)
+                SplitView.preferredHeight: Math.max(180, splitView.height * PreferencesController.splitRatio)
                 SplitView.minimumHeight: 120
 
                 RowLayout {
@@ -396,8 +692,8 @@ Item {
                         wrapLines: root.activeTab ? root.activeTab.wrapLines : false
                         showGutter: root.activeTab ? root.activeTab.showGutter : true
                         fontFamily: DesignTokens.fontMono
-                        monoFontSizePx: DesignTokens.fontSizeMono
-                        backgroundColor: DesignTokens.surface
+                        monoFontSizePx: PreferencesController.monoFontSizePx
+                        backgroundColor: DesignTokens.surfaceLowest
                         textColor: DesignTokens.textPrimary
                         secondaryTextColor: DesignTokens.textSecondary
                         gutterBgColor: DesignTokens.surfaceLow
@@ -433,6 +729,7 @@ Item {
                     MatchOverviewBarItem {
                         id: overviewBar
 
+                        visible: PreferencesController.showOverviewBar
                         Layout.fillHeight: true
                         Layout.preferredWidth: DesignTokens.overviewBarWidth
                         tabController: root.activeTab
@@ -440,8 +737,8 @@ Item {
                         totalLines: mainViewport.totalLines
                         visibleLineCount: Math.max(1, Math.floor(mainViewport.height / 20))
                         barBackgroundColor: DesignTokens.surfaceLow
-                        matchColor: DesignTokens.secondary
-                        bookmarkColor: DesignTokens.primary
+                        matchColor: DesignTokens.primary
+                        bookmarkColor: DesignTokens.secondary
                         viewportBorderColor: DesignTokens.textPrimary
                         outlineColor: DesignTokens.outline
                         onJumpLineRequested: function (line) {
@@ -451,26 +748,18 @@ Item {
                 }
             }
 
-            // Lower pane: Search bar + filtered results viewport
+            // Lower pane: Search bar + Search results header + filtered results viewport
             ColumnLayout {
                 SplitView.fillWidth: true
                 SplitView.fillHeight: true
-                SplitView.minimumHeight: 120
+                SplitView.minimumHeight: 140
                 spacing: 0
 
-                // Search bar
+                // Regex search bar (Stitch layout)
                 Rectangle {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 42
-                    color: DesignTokens.surfaceBase
-
-                    Rectangle {
-                        anchors.top: parent.top
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        height: 1
-                        color: DesignTokens.outline
-                    }
+                    Layout.preferredHeight: 50
+                    color: DesignTokens.surfaceLow
 
                     Rectangle {
                         anchors.bottom: parent.bottom
@@ -482,88 +771,95 @@ Item {
 
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: DesignTokens.space8
-                        anchors.rightMargin: DesignTokens.space8
+                        anchors.leftMargin: DesignTokens.space16
+                        anchors.rightMargin: DesignTokens.space16
                         spacing: DesignTokens.space8
 
-                        TextField {
+                        QLoggTextField {
                             id: searchField
 
                             Layout.fillWidth: true
-                            Layout.minimumWidth: 160
+                            Layout.minimumWidth: 200
+                            leadingIcon: "qrc:/qt/qml/QLogg/Ui/assets/icons/search.svg"
+                            monospace: true
                             placeholderText: qsTr("Search pattern (Enter to run)…")
-                            font.family: DesignTokens.fontMono
-                            font.pixelSize: DesignTokens.fontSizeLabel
                             text: root.activeTab ? root.activeTab.search.pattern : ""
                             enabled: root.activeTab !== null
                             Accessible.name: qsTr("Search query")
                             onTextEdited: {
                                 if (root.activeTab) {
-                                    root.activeTab.search.pattern = text;
+                                    root.activeTab.search.pattern = searchField.text;
                                 }
                             }
                             onAccepted: {
                                 if (root.activeTab) {
-                                    root.activeTab.search.pattern = text;
+                                    root.activeTab.search.pattern = searchField.text;
                                     root.activeTab.search.runSearch();
                                 }
                             }
                         }
 
-                        Button {
+                        QLoggChip {
                             text: ".*"
-                            checkable: true
-                            checked: root.activeTab ? root.activeTab.search.isRegex : false
+                            interactive: true
+                            monospace: true
+                            tone: "primary"
+                            active: root.activeTab ? root.activeTab.search.isRegex : false
                             enabled: root.activeTab !== null
-                            flat: true
                             Accessible.name: qsTr("Regular expression mode")
                             onClicked: {
                                 if (root.activeTab) {
-                                    root.activeTab.search.isRegex = checked;
+                                    root.activeTab.search.isRegex = !root.activeTab.search.isRegex;
                                 }
                             }
                         }
 
-                        Button {
+                        QLoggChip {
                             text: "Aa"
-                            checkable: true
-                            checked: root.activeTab ? root.activeTab.search.caseSensitive : false
+                            interactive: true
+                            monospace: true
+                            tone: "primary"
+                            active: root.activeTab ? root.activeTab.search.caseSensitive : false
                             enabled: root.activeTab !== null
-                            flat: true
                             Accessible.name: qsTr("Case sensitive mode")
                             onClicked: {
                                 if (root.activeTab) {
-                                    root.activeTab.search.caseSensitive = checked;
+                                    root.activeTab.search.caseSensitive = !root.activeTab.search.caseSensitive;
                                 }
                             }
                         }
 
-                        Button {
+                        QLoggChip {
                             text: "!"
-                            checkable: true
-                            checked: root.activeTab ? root.activeTab.search.invertMatch : false
+                            interactive: true
+                            monospace: true
+                            tone: "primary"
+                            active: root.activeTab ? root.activeTab.search.invertMatch : false
                             enabled: root.activeTab !== null
-                            flat: true
                             Accessible.name: qsTr("Invert match (NOT)")
                             onClicked: {
                                 if (root.activeTab) {
-                                    root.activeTab.search.invertMatch = checked;
+                                    root.activeTab.search.invertMatch = !root.activeTab.search.invertMatch;
                                 }
                             }
                         }
 
-                        Button {
+                        QLoggChip {
                             text: qsTr("OR")
+                            interactive: true
+                            tone: "secondary"
+                            active: false
                             enabled: root.activeTab !== null && searchField.text.length > 0
-                            flat: true
                             Accessible.name: qsTr("Combine OR query")
                             onClicked: orCombineDialog.open()
                         }
 
-                        Button {
-                            text: root.activeTab && root.activeTab.search.isSearching ? qsTr("Cancel") : qsTr("Find")
+                        QLoggButton {
+                            readonly property bool searching: root.activeTab ? root.activeTab.search.isSearching : false
+
+                            text: searching ? qsTr("Cancel") : qsTr("Run search")
+                            variant: searching ? "danger" : "primary"
                             enabled: root.activeTab !== null
-                            highlighted: !(root.activeTab && root.activeTab.search.isSearching)
                             onClicked: {
                                 if (!root.activeTab) {
                                     return;
@@ -577,28 +873,12 @@ Item {
                             }
                         }
 
-                        Label {
+                        Text {
                             visible: root.activeTab !== null
-                            text: root.activeTab ? qsTr("%1 matches (%2 ms)").arg(root.activeTab.search.matchCount).arg(Math.round(root.activeTab.search.elapsedMs)) : ""
+                            text: root.activeTab ? qsTr("%1 matches · %2 ms").arg(root.activeTab.search.matchCount).arg(Math.round(root.activeTab.search.elapsedMs)) : ""
                             font.family: DesignTokens.fontMono
-                            font.pixelSize: 11
+                            font.pixelSize: DesignTokens.fontSizeMonoSm
                             color: DesignTokens.textSecondary
-                        }
-
-                        Button {
-                            text: qsTr("Send to Scratchpad")
-                            enabled: root.activeTab !== null
-                            flat: true
-                            Accessible.name: qsTr("Send selection or focused line to Scratchpad")
-                            onClicked: root.sendCurrentToScratchpad()
-                        }
-
-                        Button {
-                            text: qsTr("Export")
-                            enabled: root.activeTab !== null && root.activeTab.search.matchCount > 0
-                            flat: true
-                            Accessible.name: qsTr("Export matches to file")
-                            onClicked: exportDialog.open()
                         }
                     }
                 }
@@ -606,20 +886,84 @@ Item {
                 // Inline search error readout
                 Rectangle {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 24
+                    Layout.preferredHeight: 26
                     color: DesignTokens.bannerErrorBg
                     visible: root.activeTab !== null && root.activeTab.search.errorMessage.length > 0
 
                     Text {
                         anchors.fill: parent
-                        anchors.leftMargin: DesignTokens.space12
-                        anchors.rightMargin: DesignTokens.space12
+                        anchors.leftMargin: DesignTokens.space16
+                        anchors.rightMargin: DesignTokens.space16
                         text: root.activeTab ? root.activeTab.search.errorMessage : ""
                         font.family: DesignTokens.fontUi
-                        font.pixelSize: 11
+                        font.pixelSize: DesignTokens.fontSizeLabel
                         color: DesignTokens.bannerErrorFg
                         elide: Text.ElideRight
                         verticalAlignment: Text.AlignVCenter
+                    }
+                }
+
+                // Search results sub-header bar (Stitch layout)
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 36
+                    color: DesignTokens.surfaceLow
+
+                    Rectangle {
+                        anchors.bottom: parent.bottom
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        height: 1
+                        color: DesignTokens.outline
+                    }
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: DesignTokens.space16
+                        anchors.rightMargin: DesignTokens.space12
+                        spacing: DesignTokens.space8
+
+                        Text {
+                            text: qsTr("Search results")
+                            font.family: DesignTokens.fontUi
+                            font.pixelSize: DesignTokens.fontSizeTitleMd
+                            font.weight: Font.DemiBold
+                            color: DesignTokens.textPrimary
+                        }
+
+                        QLoggChip {
+                            pill: true
+                            tone: root.activeTab && root.activeTab.search.matchCount > 0 ? "error" : "neutral"
+                            text: root.activeTab ? qsTr("%1 lines").arg(root.activeTab.search.matchCount) : qsTr("0 lines")
+                        }
+
+                        Item {
+                            Layout.fillWidth: true
+                        }
+
+                        QLoggButton {
+                            text: qsTr("Send to Scratchpad")
+                            variant: "ghost"
+                            iconSource: "qrc:/qt/qml/QLogg/Ui/assets/icons/scratchpad.svg"
+                            hasIconTint: root.activeTab !== null
+                            iconTint: DesignTokens.secondary
+                            compact: true
+                            enabled: root.activeTab !== null
+                            Accessible.name: qsTr("Send selection or focused line to Scratchpad")
+                            onClicked: root.sendCurrentToScratchpad()
+                        }
+
+                        QLoggButton {
+                            text: qsTr("Export matches")
+                            variant: "ghost"
+                            iconSource: "qrc:/qt/qml/QLogg/Ui/assets/icons/export.svg"
+                            hasIconTint: root.activeTab !== null && root.activeTab.search.matchCount > 0
+                            iconTint: DesignTokens.secondary
+                            compact: true
+                            enabled: root.activeTab !== null && root.activeTab.search.matchCount > 0
+                            Accessible.name: qsTr("Export matches to file")
+                            onClicked: exportDialog.open()
+                        }
                     }
                 }
 
@@ -634,11 +978,11 @@ Item {
                     wrapLines: false
                     showGutter: true
                     fontFamily: DesignTokens.fontMono
-                    monoFontSizePx: DesignTokens.fontSizeMono
-                    backgroundColor: DesignTokens.surfaceLow
+                    monoFontSizePx: PreferencesController.monoFontSizePx
+                    backgroundColor: DesignTokens.surfaceLowest
                     textColor: DesignTokens.textPrimary
                     secondaryTextColor: DesignTokens.textSecondary
-                    gutterBgColor: DesignTokens.surfaceBase
+                    gutterBgColor: DesignTokens.surfaceLow
                     gutterTextColor: DesignTokens.textSecondary
                     outlineColor: DesignTokens.outline
                     selectionBgColor: DesignTokens.surfaceHighest
@@ -667,8 +1011,8 @@ Item {
     BookmarksPopup {
         id: bookmarksPopup
 
-        x: bookmarksButton.x
-        y: bookmarksButton.y + bookmarksButton.height + 40
+        x: bookmarksButton.x + DesignTokens.space16
+        y: bookmarksButton.y + bookmarksButton.height + 46
         bookmarks: root.activeTab ? root.activeTab.bookmarks : []
         onJumpToBookmark: function (line) {
             mainViewport.jumpToLine(line);
@@ -691,7 +1035,7 @@ Item {
         title: qsTr("Open Log Files")
         fileMode: FileDialog.OpenFiles
         nameFilters: [qsTr("Log & Archive Files (*.log *.txt *.gz *.zst *.xz *.bz2 *.zip *.tar*)"), qsTr("All Files (*)")]
-        onAccepted: ApplicationController.openFiles(selectedFiles)
+        onAccepted: ApplicationController.openFiles(openDialog.selectedFiles)
     }
 
     FileDialog {
@@ -702,7 +1046,7 @@ Item {
         nameFilters: [qsTr("Log Files (*.log *.txt)"), qsTr("All Files (*)")]
         onAccepted: {
             if (root.activeTab) {
-                root.activeTab.search.exportMatches(selectedFile);
+                root.activeTab.search.exportMatches(exportDialog.selectedFile);
             }
         }
     }
@@ -713,21 +1057,18 @@ Item {
         title: qsTr("Grant Parent Folder Access for Log Rotation")
         onAccepted: {
             if (root.activeTab) {
-                root.activeTab.requestParentFolderPortalAccess(selectedFolder);
+                root.activeTab.requestParentFolderPortalAccess(folderPortalDialog.selectedFolder);
             }
         }
     }
 
-    Dialog {
+    StyledDialog {
         id: portalConfirmDialog
 
         property string confirmPath: ""
 
         title: qsTr("Confirm Log Rotation Target")
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        width: 420
+        width: 440
         onAccepted: {
             if (root.activeTab) {
                 root.activeTab.confirmParentFolderPortalAccess();
@@ -739,21 +1080,47 @@ Item {
             }
         }
 
-        Label {
+        ColumnLayout {
             width: parent.width
-            wrapMode: Text.WordWrap
-            text: qsTr("Watch rotated inodes at:\n%1").arg(portalConfirmDialog.confirmPath)
+            spacing: DesignTokens.space16
+
+            Text {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                font.family: DesignTokens.fontUi
+                font.pixelSize: DesignTokens.fontSizeBody
+                color: DesignTokens.textPrimary
+                text: qsTr("Watch rotated inodes at:\n%1").arg(portalConfirmDialog.confirmPath)
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: DesignTokens.space8
+
+                Item {
+                    Layout.fillWidth: true
+                }
+
+                QLoggButton {
+                    text: qsTr("Cancel")
+                    variant: "outlined"
+                    onClicked: portalConfirmDialog.reject()
+                }
+
+                QLoggButton {
+                    text: qsTr("Confirm")
+                    variant: "primary"
+                    onClicked: portalConfirmDialog.accept()
+                }
+            }
         }
     }
 
-    Dialog {
+    StyledDialog {
         id: orCombineDialog
 
         title: qsTr("Combine OR Pattern")
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        width: 380
+        width: 400
         onOpened: {
             orInput.text = "";
             orInput.forceActiveFocus();
@@ -765,13 +1132,14 @@ Item {
         }
 
         ColumnLayout {
-            anchors.fill: parent
-            spacing: DesignTokens.space8
+            width: parent.width
+            spacing: DesignTokens.space12
 
-            TextField {
+            QLoggTextField {
                 id: orInput
 
                 Layout.fillWidth: true
+                monospace: true
                 placeholderText: qsTr("Pattern to OR with current query")
                 onAccepted: orCombineDialog.accept()
             }
@@ -780,42 +1148,116 @@ Item {
                 id: orRegexCheck
 
                 text: qsTr("Treat as regular expression")
+                contentItem: Text {
+                    leftPadding: orRegexCheck.indicator.width + DesignTokens.space8
+                    text: orRegexCheck.text
+                    font.family: DesignTokens.fontUi
+                    font.pixelSize: DesignTokens.fontSizeLabel
+                    color: DesignTokens.textPrimary
+                    verticalAlignment: Text.AlignVCenter
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: DesignTokens.space8
+
+                Item {
+                    Layout.fillWidth: true
+                }
+
+                QLoggButton {
+                    text: qsTr("Cancel")
+                    variant: "outlined"
+                    onClicked: orCombineDialog.reject()
+                }
+
+                QLoggButton {
+                    text: qsTr("Combine")
+                    variant: "primary"
+                    onClicked: orCombineDialog.accept()
+                }
             }
         }
     }
 
-    Dialog {
+    StyledDialog {
         id: largeCopyDialog
 
         title: qsTr("Confirm Large Clipboard Copy")
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        width: 400
+        width: 420
         onAccepted: mainViewport.copySelection(true)
 
-        Label {
+        ColumnLayout {
             width: parent.width
-            wrapMode: Text.WordWrap
-            text: qsTr("The selected text is %1 MiB. Copying more than 8 MiB to the clipboard may spike memory usage. Continue?").arg((root.pendingCopyBytes / (1024 * 1024)).toFixed(1))
+            spacing: DesignTokens.space16
+
+            Text {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                font.family: DesignTokens.fontUi
+                font.pixelSize: DesignTokens.fontSizeBody
+                color: DesignTokens.textPrimary
+                text: qsTr("The selected text is %1 MiB. Copying more than 8 MiB to the clipboard may spike memory usage. Continue?").arg((root.pendingCopyBytes / (1024 * 1024)).toFixed(1))
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: DesignTokens.space8
+
+                Item {
+                    Layout.fillWidth: true
+                }
+
+                QLoggButton {
+                    text: qsTr("Cancel")
+                    variant: "outlined"
+                    onClicked: largeCopyDialog.reject()
+                }
+
+                QLoggButton {
+                    text: qsTr("Copy")
+                    variant: "primary"
+                    onClicked: largeCopyDialog.accept()
+                }
+            }
         }
     }
 
-    Dialog {
+    StyledDialog {
         id: copyLimitDialog
 
         property double byteCount: 0
 
         title: qsTr("Selection Exceeds Clipboard Limit")
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        standardButtons: Dialog.Ok
-        width: 400
+        width: 420
 
-        Label {
+        ColumnLayout {
             width: parent.width
-            wrapMode: Text.WordWrap
-            text: qsTr("The selected text is %1 MiB, which exceeds the 32 MiB clipboard ceiling. Use Export matches to write large outputs to a file.").arg((copyLimitDialog.byteCount / (1024 * 1024)).toFixed(1))
+            spacing: DesignTokens.space16
+
+            Text {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                font.family: DesignTokens.fontUi
+                font.pixelSize: DesignTokens.fontSizeBody
+                color: DesignTokens.textPrimary
+                text: qsTr("The selected text is %1 MiB, which exceeds the 32 MiB clipboard ceiling. Use Export matches to write large outputs to a file.").arg((copyLimitDialog.byteCount / (1024 * 1024)).toFixed(1))
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+
+                Item {
+                    Layout.fillWidth: true
+                }
+
+                QLoggButton {
+                    text: qsTr("OK")
+                    variant: "primary"
+                    onClicked: copyLimitDialog.accept()
+                }
+            }
         }
     }
 }

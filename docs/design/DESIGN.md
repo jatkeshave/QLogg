@@ -16,14 +16,20 @@ system. Optional online visual reference: Google Stitch project
 | Token Group | Light Theme | Dark Theme |
 | :--- | :--- | :--- |
 | Surface / Canvas | `#F8F9FF` | `#031427` |
-| Surface Container Low | `#F0F3FA` | `#081C33` |
-| Surface Container Base | `#E9EEF7` | `#0D233D` |
-| Surface Container High | `#E1E8F2` | `#142B47` |
-| Surface Container Highest | `#D8E1ED` | `#1C3554` |
+| Surface Container Lowest | `#FFFFFF` | `#000F21` |
+| Surface Container Low | `#EFF4FF` | `#0B1C30` |
+| Surface Container Base | `#E5EEFF` | `#102034` |
+| Surface Container High | `#DCE9FF` | `#1B2B3F` |
+| Surface Container Highest | `#D3E4FE` | `#26364A` |
+| Surface Variant | `#FFDAD6` | `#5B403D` |
 | Primary / On-Primary | `#93000B` / `#FFFFFF` | `#FFB4AB` / `#690005` |
-| Secondary / On-Secondary | `#006399` / `#FFFFFF` | `#94CCFF` / `#003353` |
-| Text Primary / Secondary | `#111827` / `#4B5563` | `#E5E7EB` / `#9CA3AF` |
-| Outline / Hairline Divider | `#CBD5E1` | `#243B55` |
+| Primary Container / On-Primary Container | `#B91C1C` / `#FFCDC7` | `#B91C1C` / `#FFCDC7` |
+| Secondary / On-Secondary | `#006399` / `#FFFFFF` | `#94CCFF` / `#003352` |
+| Secondary Container / On-Secondary Container | `#7BC2FF` / `#004F7B` | `#0168A0` / `#C9E3FF` |
+| Error Container / On-Error Container | `#FFDAD6` / `#93000A` | `#93000A` / `#FFDAD6` |
+| Success Container / On-Success Container | `#DCFCE7` / `#14532D` | `#052E16` / `#86EFAC` |
+| Text Primary / Secondary | `#0B1C30` / `#5B403D` | `#D3E4FE` / `#9FB3CC` |
+| Outline / Hairline Divider | `#D6C2BF` | `#2A3E58` |
 | Severity `ERROR` | `#B91C1C` | `#FCA5A5` |
 | Severity `WARN` | `#B45309` | `#FCD34D` |
 | Severity `INFO` | `#0369A1` | `#7DD3FC` |

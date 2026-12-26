@@ -49,7 +49,8 @@ public:
     // Returns true if a staged directory is held open by this process.
     using IsDirOpenFn = std::function<bool(const QString& dirPath)>;
 
-    explicit PredefinedFiltersController(QObject* parent = nullptr);
+    // No default argument: Qt 6.8 QML_SINGLETON ignores create() if default-constructible.
+    explicit PredefinedFiltersController(QObject* parent);
     explicit PredefinedFiltersController(ConfigStore& configStore, QObject* parent = nullptr);
     ~PredefinedFiltersController() override;
 

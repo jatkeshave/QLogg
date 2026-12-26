@@ -87,7 +87,7 @@ public slots:
         configureIsolatedXdgDirs();
         writeSampleLogFile();
 
-        m_appController = std::make_unique<qlogg::app::ApplicationController>();
+        m_appController = std::make_unique<qlogg::app::ApplicationController>(nullptr);
         qlogg::app::ApplicationController::setInstance(m_appController.get());
         qlogg::app::PreferencesController::setInstance(m_appController->preferencesController());
         qlogg::app::HighlightersController::setInstance(m_appController->highlightersController());
