@@ -35,15 +35,17 @@ Checks: >-
   -readability-named-parameter,
   -bugprone-easily-swappable-parameters,
   -bugprone-signed-bitwise,
-  -concurrency-mt-unsafe
+  -concurrency-mt-unsafe,
+  # Qt 6.8 QMetaObject::invokeMethod transfers heap callable ownership into
+  # opaque invokeMethodImpl; real leaks are caught by ci-asan-ubsan.
+  -clang-analyzer-cplusplus.NewDeleteLeaks
 
 WarningsAsErrors: >-
   bugprone-dangling-handle,
   bugprone-use-after-move,
   bugprone-narrowing-conversions,
   cppcoreguidelines-narrowing-conversions,
-  bugprone-unused-return-value,
-  clang-analyzer-cplusplus.NewDeleteLeaks
+  bugprone-unused-return-value
 
 HeaderFilterRegex: '^.*/src/.*'
 SystemHeaders: false

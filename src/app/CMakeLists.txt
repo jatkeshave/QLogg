@@ -51,11 +51,11 @@ target_compile_definitions(qlogg_app
 target_include_directories(qlogg_app
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}"
-        "$<TARGET_PROPERTY:qlogg_core,INTERFACE_INCLUDE_DIRECTORIES>"
 )
 
 target_link_libraries(qlogg_app
     PUBLIC
+        qlogg_core
         Qt6::Core
         Qt6::Gui
         Qt6::Qml
@@ -66,7 +66,6 @@ target_link_libraries(qlogg_app
         Qt6::Svg
         Qt6::Network
     PRIVATE
-        qlogg_core
         PkgConfig::PCRE2_8
         qlogg_warnings
         qlogg_sanitizers

@@ -8,6 +8,7 @@
 #include <cctype>
 #include <cerrno>
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <fcntl.h>
 #include <filesystem>
@@ -75,6 +76,22 @@ struct FileWatchService::Impl {
 
     UniqueFd wakeEventFd;
     std::jthread thread;
+    std::mutex readyMutex;
+    std::condition_variable readyCv;
+    bool watchReady = false;
+
+    void signalWatchReady() noexcept {
+        {
+            std::lock_guard<std::mutex> lock(readyMutex);
+            watchReady = true;
+        }
+        readyCv.notify_all();
+    }
+
+    void waitWatchReady() {
+        std::unique_lock<std::mutex> lock(readyMutex);
+        readyCv.wait(lock, [this]() { return watchReady; });
+    }
 
     void notifyWake() noexcept {
         if (!wakeEventFd.isValid()) {
@@ -136,7 +153,8 @@ struct FileWatchService::Impl {
     }
 
     void evaluateStatResult(int statRc, int statErr, const struct stat& st,
-                            std::stop_token stopToken, bool* outRotated) {
+                            std::stop_token stopToken, bool* outRotated,
+                            bool forceRotated = false) {
         if (outRotated != nullptr) {
             *outRotated = false;
         }
@@ -149,7 +167,7 @@ struct FileWatchService::Impl {
                 deletedEmitted = false;
                 if (!baselineValid) {
                     baselineIdentity_locked(current);
-                } else if (current.dev != baselineIdentity.dev ||
+                } else if (forceRotated || current.dev != baselineIdentity.dev ||
                            current.ino != baselineIdentity.ino) {
                     baselineIdentity = current;
                     event = WatchEventKind::Rotated;
@@ -183,7 +201,7 @@ struct FileWatchService::Impl {
             }
             struct stat retrySt = {};
             if (statCurrentTarget(retrySt) == 0) {
-                evaluateStatResult(0, 0, retrySt, stopToken, outRotated);
+                evaluateStatResult(0, 0, retrySt, stopToken, outRotated, true);
                 return;
             }
         }
@@ -236,6 +254,7 @@ struct FileWatchService::Impl {
         if (forceFallback || gForceInotifyFallbackForTesting.load(std::memory_order_acquire)) {
             fallbackActive.store(true, std::memory_order_release);
             backendKind.store(WatchBackendKind::PortalFstatPoll, std::memory_order_release);
+            signalWatchReady();
             emit(WatchEventKind::WatchFallbackActivated, lastIdentityCopy());
             runPollLoop(stopToken);
             return;
@@ -246,7 +265,10 @@ struct FileWatchService::Impl {
             if (errno == EMFILE || errno == ENOSPC) {
                 fallbackActive.store(true, std::memory_order_release);
                 backendKind.store(WatchBackendKind::PortalFstatPoll, std::memory_order_release);
+                signalWatchReady();
                 emit(WatchEventKind::WatchFallbackActivated, lastIdentityCopy());
+            } else {
+                signalWatchReady();
             }
             runPollLoop(stopToken);
             return;
@@ -271,6 +293,7 @@ struct FileWatchService::Impl {
         if (dirWd < 0 && (errno == EMFILE || errno == ENOSPC)) {
             fallbackActive.store(true, std::memory_order_release);
             backendKind.store(WatchBackendKind::PortalFstatPoll, std::memory_order_release);
+            signalWatchReady();
             emit(WatchEventKind::WatchFallbackActivated, lastIdentityCopy());
             runPollLoop(stopToken);
             return;
@@ -280,10 +303,13 @@ struct FileWatchService::Impl {
         if (fileWd < 0 && (errno == EMFILE || errno == ENOSPC)) {
             fallbackActive.store(true, std::memory_order_release);
             backendKind.store(WatchBackendKind::PortalFstatPoll, std::memory_order_release);
+            signalWatchReady();
             emit(WatchEventKind::WatchFallbackActivated, lastIdentityCopy());
             runPollLoop(stopToken);
             return;
         }
+
+        signalWatchReady();
 
         auto reregisterFileWatch = [&]() {
             if (fileWd >= 0) {
@@ -331,6 +357,7 @@ struct FileWatchService::Impl {
 
             bool needCheck = false;
             bool needReregister = false;
+            bool sawUnlinkOrMove = false;
             if ((pfds[1].revents & POLLIN) != 0) {
                 while (true) {
                     const ssize_t n = ::read(inotifyFd.get(), eventBuf.data(), eventBuf.size());
@@ -344,7 +371,10 @@ struct FileWatchService::Impl {
                         std::memcpy(&ev, eventBuf.data() + offset, sizeof(ev));
                         if (ev.wd == fileWd) {
                             needCheck = true;
-                            if ((ev.mask & (IN_DELETE_SELF | IN_MOVE_SELF | IN_IGNORED)) != 0) {
+                            if ((ev.mask & (IN_DELETE_SELF | IN_MOVE_SELF)) != 0) {
+                                needReregister = true;
+                                sawUnlinkOrMove = true;
+                            } else if ((ev.mask & IN_IGNORED) != 0) {
                                 needReregister = true;
                             }
                         } else if (ev.wd == dirWd && ev.len > 0) {
@@ -353,6 +383,9 @@ struct FileWatchService::Impl {
                             if (targetBase == namePtr) {
                                 needCheck = true;
                                 needReregister = true;
+                                if ((ev.mask & (IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO)) != 0) {
+                                    sawUnlinkOrMove = true;
+                                }
                             }
                         }
                         offset += sizeof(struct inotify_event) + ev.len;
@@ -365,7 +398,7 @@ struct FileWatchService::Impl {
                 const int statRc = statCurrentTarget(st);
                 const int statErr = (statRc < 0) ? errno : 0;
                 bool rotated = false;
-                evaluateStatResult(statRc, statErr, st, stopToken, &rotated);
+                evaluateStatResult(statRc, statErr, st, stopToken, &rotated, sawUnlinkOrMove);
                 if ((rotated || needReregister) && statRc == 0) {
                     reregisterFileWatch();
                 } else if (needReregister && statRc != 0) {
@@ -466,15 +499,23 @@ Result<> FileWatchService::start(const std::string& path, WatchOptions options,
     impl_->backendKind.store(usePortal ? WatchBackendKind::PortalFstatPoll
                                        : WatchBackendKind::HostInotify,
                              std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lock(impl_->readyMutex);
+        impl_->watchReady = false;
+    }
 
     const bool forceFallback = gForceInotifyFallbackForTesting.load(std::memory_order_acquire);
     if (usePortal) {
-        impl_->thread = std::jthread([this](std::stop_token st) { impl_->runPollLoop(st); });
+        impl_->thread = std::jthread([this](std::stop_token st) {
+            impl_->signalWatchReady();
+            impl_->runPollLoop(st);
+        });
     } else {
         impl_->thread = std::jthread([this, forceFallback](std::stop_token st) {
             impl_->runHostInotify(st, forceFallback);
         });
     }
+    impl_->waitWatchReady();
     return std::monostate{};
 }
 

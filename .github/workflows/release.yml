@@ -121,8 +121,14 @@ jobs:
         include:
           - runner: ubuntu-24.04
             arch: x86_64
+            distro: ubuntu2204
+            distro_label: Ubuntu 22.04
+            dockerfile: packaging/appimage/Dockerfile.ubuntu2204
           - runner: ubuntu-24.04-arm
             arch: aarch64
+            distro: ubuntu2404
+            distro_label: Ubuntu 24.04
+            dockerfile: packaging/appimage/Dockerfile.ubuntu2404
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Check out repository
@@ -131,17 +137,17 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build or restore Ubuntu 22.04 Qt 6.8.3 toolchain image
+      - name: Build or restore ${{ matrix.distro_label }} Qt 6.8.3 toolchain image
         uses: docker/build-push-action@v6
         with:
           context: packaging/appimage
-          file: packaging/appimage/Dockerfile.ubuntu2204
-          tags: qlogg-ubuntu2204:${{ matrix.arch }}
+          file: ${{ matrix.dockerfile }}
+          tags: qlogg-${{ matrix.distro }}:${{ matrix.arch }}
           load: true
-          cache-from: type=gha,scope=ubuntu2204-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=ubuntu2204-${{ matrix.arch }}
+          cache-from: type=gha,scope=${{ matrix.distro }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.distro }}-${{ matrix.arch }}
 
-      - name: Build and verify AppImage inside Ubuntu 22.04 container
+      - name: Build and verify AppImage inside ${{ matrix.distro_label }} container
         env:
           QLOGG_VERSION: ${{ needs.validate-release-metadata.outputs.version }}
         run: |
@@ -151,7 +157,7 @@ jobs:
             -e OUTPUT_DIR=/workspace/dist \
             -v "$PWD:/workspace" \
             -w /workspace \
-            qlogg-ubuntu2204:${{ matrix.arch }} \
+            qlogg-${{ matrix.distro }}:${{ matrix.arch }} \
             bash -euo pipefail -c './packaging/appimage/build-appimage.sh'
 
       - name: Upload AppImage artifact
@@ -181,8 +187,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends flatpak flatpak-builder
-          flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak install -y --noninteractive flathub \
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub \
             org.kde.Platform//6.11 \
             org.kde.Sdk//6.11
 
@@ -193,7 +199,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          flatpak-builder --repo=repo --force-clean build-flatpak \
+          flatpak-builder --user --repo=repo --force-clean build-flatpak \
             packaging/flatpak/io.github.jatkeshave.QLogg.yml
           flatpak build-bundle repo \
             "dist/QLogg-${QLOGG_VERSION}-${TARGET_ARCH}.flatpak" \
@@ -208,7 +214,7 @@ jobs:
           flatpak install --user -y --noninteractive \
             "dist/QLogg-${QLOGG_VERSION}-${TARGET_ARCH}.flatpak"
 
-          diag_out="$(QT_QPA_PLATFORM=offscreen flatpak run io.github.jatkeshave.QLogg --diagnostics)"
+          diag_out="$(QT_QPA_PLATFORM=offscreen flatpak run --user io.github.jatkeshave.QLogg --diagnostics)"
           echo "${diag_out}"
           echo "${diag_out}" | grep -Fq "${QLOGG_VERSION}"
 
@@ -218,7 +224,7 @@ jobs:
           sock_path="${runtime_dir}/app/io.github.jatkeshave.QLogg/qlogg.sock"
           rm -f "${sock_path}"
 
-          QT_QPA_PLATFORM=offscreen flatpak run io.github.jatkeshave.QLogg >/tmp/flatpak-ipc-primary.log 2>&1 &
+          QT_QPA_PLATFORM=offscreen flatpak run --user io.github.jatkeshave.QLogg >/tmp/flatpak-ipc-primary.log 2>&1 &
           primary_pid=$!
           trap 'kill "${primary_pid}" 2>/dev/null || true; wait "${primary_pid}" 2>/dev/null || true' EXIT
 
@@ -235,7 +241,7 @@ jobs:
             exit 1
           fi
 
-          timeout 15 env QT_QPA_PLATFORM=offscreen flatpak run io.github.jatkeshave.QLogg
+          timeout 15 env QT_QPA_PLATFORM=offscreen flatpak run --user io.github.jatkeshave.QLogg
           kill "${primary_pid}" 2>/dev/null || true
           wait "${primary_pid}" 2>/dev/null || true
           trap - EXIT
