@@ -29,9 +29,16 @@ Item {
         if (!root.activeTab) {
             return;
         }
-        const text = mainViewport.selectionOrCurrentLine();
+        let text = "";
+        if (resultsViewport.hasSelection) {
+            text = resultsViewport.selectionOrCurrentLine();
+        } else if (mainViewport.hasSelection) {
+            text = mainViewport.selectionOrCurrentLine();
+        } else {
+            text = resultsViewport.activeFocus ? resultsViewport.selectionOrCurrentLine() : mainViewport.selectionOrCurrentLine();
+        }
         if (text.length > 0) {
-            ApplicationController.sendSelectionToScratchpad(text);
+            ScratchpadPipelineController.sendSelection(text);
         }
     }
 
@@ -241,11 +248,53 @@ Item {
                 }
 
                 Button {
-                    text: qsTr("Highlighter")
-                    enabled: root.activeTab !== null
+                    id: highlighterButton
+
+                    readonly property string setName: ApplicationController.activeHighlighterName
+
+                    text: highlighterButton.setName.length > 0 ? qsTr("Highlighter: %1").arg(highlighterButton.setName) : qsTr("Highlighter: Off")
                     flat: true
-                    Accessible.name: qsTr("Configure highlighters")
-                    onClicked: ApplicationController.setActiveScreen(1)
+                    Accessible.role: Accessible.ButtonMenu
+                    Accessible.name: highlighterButton.setName.length > 0 ? qsTr("Highlighter rule set: %1").arg(highlighterButton.setName) : qsTr("Highlighter disabled")
+                    onClicked: highlighterMenu.open()
+
+                    Menu {
+                        id: highlighterMenu
+
+                        y: highlighterButton.height
+
+                        MenuItem {
+                            text: qsTr("None (disabled)")
+                            checkable: true
+                            checked: ApplicationController.activeHighlighterIndex < 0
+                            onTriggered: ApplicationController.setActiveHighlighterIndex(-1)
+                        }
+
+                        MenuSeparator {}
+
+                        Repeater {
+                            model: ApplicationController.highlighterSetNames
+
+                            delegate: MenuItem {
+                                id: highlighterItem
+
+                                required property string modelData
+                                required property int index
+
+                                text: highlighterItem.modelData
+                                checkable: true
+                                checked: highlighterItem.index === ApplicationController.activeHighlighterIndex
+                                onTriggered: ApplicationController.setActiveHighlighterIndex(highlighterItem.index)
+                            }
+                        }
+
+                        MenuSeparator {}
+
+                        MenuItem {
+                            text: qsTr("Configure highlighters…")
+                            onTriggered: ApplicationController.setActiveScreen(1)
+                        }
+                    }
                 }
 
                 Item {
@@ -537,10 +586,10 @@ Item {
                         }
 
                         Button {
-                            text: qsTr("Scratchpad")
+                            text: qsTr("Send to Scratchpad")
                             enabled: root.activeTab !== null
                             flat: true
-                            Accessible.name: qsTr("Send selection to Scratchpad")
+                            Accessible.name: qsTr("Send selection or focused line to Scratchpad")
                             onClicked: root.sendCurrentToScratchpad()
                         }
 

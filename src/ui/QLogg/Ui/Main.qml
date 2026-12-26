@@ -210,11 +210,11 @@ ApplicationWindow {
                     case 0:
                         return mainViewerComponent;
                     case 1:
-                        return highlightersPlaceholder;
+                        return highlightersComponent;
                     case 2:
-                        return scratchpadPlaceholder;
+                        return scratchpadComponent;
                     case 3:
-                        return filtersPlaceholder;
+                        return filtersComponent;
                     case 4:
                         return preferencesComponent;
                     default:
@@ -261,33 +261,21 @@ ApplicationWindow {
     }
 
     Component {
-        id: highlightersPlaceholder
+        id: highlightersComponent
 
-        PlaceholderScreen {
-            screenTitle: qsTr("Highlighters Configuration")
-            screenDescription: qsTr("Ordered regex and substring highlighting rules with live preview and JSON import/export.")
-            targetPhase: qsTr("Planned for Phase 3")
-        }
+        HighlightersConfigScreen {}
     }
 
     Component {
-        id: scratchpadPlaceholder
+        id: scratchpadComponent
 
-        PlaceholderScreen {
-            screenTitle: qsTr("Scratchpad & Payload Decoder")
-            screenDescription: qsTr("Chained off-thread decoders for Base64, URL, Hex, JWT, JSON, XML, HTML entities, Unix timestamps, and gzip/zlib.")
-            targetPhase: qsTr("Planned for Phase 3")
-        }
+        ScratchpadDecoderScreen {}
     }
 
     Component {
-        id: filtersPlaceholder
+        id: filtersComponent
 
-        PlaceholderScreen {
-            screenTitle: qsTr("Predefined Filters & Archives")
-            screenDescription: qsTr("Reusable incident regex cards, pinned favorites, and staged compressed archive cache management.")
-            targetPhase: qsTr("Planned for Phase 3")
-        }
+        PredefinedFiltersScreen {}
     }
 
     Component {
