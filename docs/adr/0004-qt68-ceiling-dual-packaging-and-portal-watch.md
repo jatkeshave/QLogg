@@ -29,24 +29,29 @@ both `x86_64` and `aarch64`, shipping as both Flatpak and AppImage:
    - Source code strictly targets the **Qt 6.8 API ceiling** (excluding Qt
      6.9–6.12-only modules such as `QtCanvasPainter` and `QtCanvas2D`) and enforces
      a GPLv3-only Qt module denylist in CMake.
-   - **AppImage:** Built inside a pinned Ubuntu 22.04 LTS (`glibc 2.35`) container
-     bundling **Qt 6.8.3 LTS** (dynamically linked for LGPLv3 §4(d)(1) replacement
-     via `--appimage-extract` / `AppRun`, plus dynamically linked `uchardet v0.0.8`),
-     gated by `objdump -T` requiring max symbol `<= GLIBC_2.35` and `GLIBCXX`
-     matching `g++-12` across `AppDir/usr/{bin,lib,plugins}`.
+   - **AppImage:** Built on Ubuntu 22.04 LTS (`glibc 2.35`, `x86_64` via
+     `packaging/appimage/Dockerfile.ubuntu2204`) and Ubuntu 24.04 LTS
+     (`glibc 2.39`, `aarch64` via `packaging/appimage/Dockerfile.ubuntu2404`),
+     because official Qt 6.8.3 `linux_gcc_arm64` binaries require `GLIBC_2.38`
+     and `GLIBCXX_3.4.32`. Both bundle **Qt 6.8.3 LTS** and `uchardet v0.0.8`
+     dynamically for LGPLv3 §4(d)(1) replacement via `--appimage-extract` /
+     `AppRun`, gated by `objdump -T` (`x86_64`: `GLIBC <= 2.35`,
+     `GLIBCXX <= 3.4.30`; `aarch64`: `GLIBC <= 2.39`, `GLIBCXX <= 3.4.32`).
    - **Flatpak:** Built against `org.kde.Platform//6.11` / `org.kde.Sdk//6.11`
      with portal-only permissions (no `--filesystem=host`, no `--share=network`).
    - **Multi-arch CI:** Uses native GitHub Actions `ubuntu-24.04` (`x86_64`) and
      `ubuntu-24.04-arm` (`aarch64`) runners on every PR, reusing
-     `packaging/appimage/Dockerfile.ubuntu2204` alongside `org.kde.Sdk//6.11`.
+     `Dockerfile.ubuntu2204` (`x86_64`) and `Dockerfile.ubuntu2404` (`aarch64`)
+     alongside `org.kde.Sdk//6.11`.
 
 2. **Sandbox-scoped single-instance IPC:**
    - Binds a user-only `QLocalServer` (`UserAccessOption`, max `1 MiB` framed
      JSON) at `$XDG_RUNTIME_DIR/app/io.github.jatkeshave.QLogg/qlogg.sock` inside
      Flatpak (`/.flatpak-info` present) and `RuntimeLocation + "/qlogg.sock"` on
      host/AppImage.
-   - `.desktop.in` renders `Exec=qlogg @@ %F @@` for Flatpak and `Exec=qlogg %F`
-     for host/AppImage.
+   - `.desktop.in` renders `Exec=qlogg %F` for both host/AppImage and Flatpak;
+     Flatpak's exporter rewrites `%F` to `--file-forwarding ... @@ %F @@`
+     automatically at export time.
 
 3. **Dual file-watch strategy & folder-portal escalation:**
    - Detects portal mounts via `/run/user/*/doc/*` and `/run/flatpak/doc/*`

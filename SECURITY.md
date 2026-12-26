@@ -7,71 +7,72 @@
 
 | Version | Supported |
 | :--- | :--- |
-| `0.1.x` (pre-release / development) | Yes |
+| `0.1.x` | Yes |
 
 ## Reporting a Vulnerability
 
-Please **do not** open public GitHub issues for security vulnerabilities.
+Do **not** open public GitHub issues for security vulnerabilities.
 
-Instead, report suspected vulnerabilities privately via **GitHub Security
-Advisories** for `jatkeshave/QLogg` (under the repository *Security* tab →
-*Report a vulnerability*). Include:
+Report suspected vulnerabilities privately through **GitHub Security Advisories**
+on `jatkeshave/QLogg` (*Security* tab → *Report a vulnerability*). Include:
 
 - QLogg version and package format (Flatpak or AppImage)
-- Output of `qlogg --diagnostics` (redact personal paths if needed)
+- `qlogg --diagnostics` output (redact personal paths if needed)
 - Minimal reproduction steps or sanitized sample input
-- Expected vs. actual behavior and potential impact
+- Expected behavior, actual behavior, and impact
 
-We aim to acknowledge reports within 5 business days and coordinate a fix before
-public disclosure.
+We acknowledge reports within 5 business days and coordinate a fix before public
+disclosure.
 
-## Security Model & Untrusted-Input Limits
+## Security Model and Untrusted-Input Limits
 
-### Read-Only File Contract & Sandbox Isolation
+### Read-Only File Contract and Sandbox Isolation
 
-- QLogg opens external log files strictly read-only (`O_RDONLY`) and never modifies
-  source logs in place.
-- QLogg makes **no** outbound network requests. In Flatpak builds this is enforced
-  by the OS sandbox (no `--share=network`, no `--filesystem=host`). `Qt6::Network`
-  is used solely for per-user local-socket IPC with TLS/bearer plugins excluded.
-- Single-instance IPC sockets bind with owner-only permissions inside the per-user
-  runtime directory and reject messages larger than `1 MiB`.
-- Rotated files are reopened with `O_NONBLOCK` followed by `fstat()` verifying
-  `S_ISREG` so replacement with a FIFO or device node cannot block the watcher.
+- QLogg opens external log files read-only (`O_RDONLY`) and never writes to
+  source logs.
+- QLogg makes zero outbound network requests. Flatpak enforces this at the OS
+  sandbox level (no `--share=network`, no `--filesystem=host`). `Qt6::Network`
+  handles only per-user local-socket IPC; TLS and bearer plugins are stripped.
+- Single-instance IPC sockets bind with owner-only permissions inside the
+  per-user runtime directory and reject messages larger than `1 MiB`.
+- Rotated files reopen with `O_NONBLOCK` and verify `S_ISREG` via `fstat()`,
+  preventing a FIFO or device node from blocking the watcher.
 
-### Archive & `stdin` Decompression Limits (`$XDG_CACHE_HOME/qlogg/extracted/`)
+### Archive and `stdin` Decompression Limits (`$XDG_CACHE_HOME/qlogg/extracted/`)
 
-- Free disk reserve: `>= 512 MiB` required at all times.
-- Hard uncompressed cap: `4 GiB` per entry **and** `4 GiB` total (including
-  `qlogg -` `stdin` spooling).
+- Free disk reserve: `>= 512 MiB` required.
+- Uncompressed cap: `4 GiB` per entry **and** `4 GiB` total (including `qlogg -`
+  `stdin` spooling).
 - Header inspection cap: `1,024` entries per archive.
-- Path traversal entries (`..` or leading `/`) and encrypted entries are rejected.
-- Compression ratios exceeding `200:1` (after `16 MiB` output) trigger an
+- Path traversal entries (`..` or leading `/`) and encrypted entries fail
+  immediately.
+- Compression ratios above `200:1` (after `16 MiB` output) display an
   informational `StatusBanner`.
-- Default cache quota: `8 GiB` (configurable `8 / 16 / 32 GiB`), with per-extraction
-  `.lock` files (`flock`) protecting open tabs from eviction and a `60 s` grace
-  period for `.tmp` orphan cleanup.
+- Default cache quota: `8 GiB` (configurable `8 / 16 / 32 GiB`). Per-extraction
+  `.lock` files (`flock`) protect open tabs from eviction, and `.tmp` orphans
+  receive a `60 s` grace period before cleanup.
 
-### Regex Search Limits (ReDoS & W^X Mitigation)
+### Regex Search Limits (ReDoS and W^X Mitigation)
 
-- Single-line v1 semantics; unescaped newline patterns are rejected.
-- Vectorscan compiles with `-DFAT_RUNTIME=ON` (runtime dispatch) and sanitizes
-  invalid UTF-8 blocks to `U+FFFD` prior to `HS_FLAG_UTF8` scanning.
+- Single-line semantics; unescaped newline patterns are rejected.
+- Vectorscan compiles with `-DFAT_RUNTIME=ON` on `x86_64` and sanitizes invalid
+  UTF-8 blocks to `U+FFFD` before `HS_FLAG_UTF8` scanning.
 - PCRE2 Stage 1 limits: `match_limit = 100000`, `depth_limit = 2500`,
   `heap_limit = 16 MiB`.
-- PCRE2 Stage 2 interactive limits (visible spans & highlighters):
+- PCRE2 Stage 2 interactive limits (visible spans and highlighters):
   `match_limit = 10000`, `depth_limit = 500`, `heap_limit = 4 MiB`.
-- Lines exceeding limits or `16 MiB` are recorded in `excludedBuckets` (excluded
-  from both positive and inverted `NOT` match sets).
+- Lines exceeding these limits or `16 MiB` enter `excludedBuckets` and stay out
+  of both positive and inverted (`NOT`) match sets.
 
 ### Scratchpad Payload Decoder Limits
 
-- Executed off the UI thread with binary-safe buffers between stages.
-- Maximum `16` chained stages (retaining only raw input plus stage `k - 1`,
+- Decoders run off the UI thread with binary-safe buffers between stages.
+- Chain limit: `16` stages (retaining only raw input and stage `k - 1`,
   `<= 32 MiB` working memory).
-- Uniform `16 MiB` per-stage output cap across all nine decoders (`1 MiB` rendered
+- Output cap: `16 MiB` per stage across all nine decoders (`1 MiB` rendered
   preview cap).
-- JSON formatter (`StreamingJsonFormatter`): RFC 8259 strict, `<= 512` nesting depth.
-- XML formatter: `<= 512` nesting depth, `<= 256` attributes/element,
+- JSON formatter (`StreamingJsonFormatter`): strict RFC 8259, `<= 512` nesting
+  depth.
+- XML formatter: `<= 512` nesting depth, `<= 256` attributes per element,
   `QXmlStreamReader::setEntityExpansionLimit(2)` (`2` `QChar`s per entity), and
-  rejection of custom `DOCTYPE`/non-predefined entity references.
+  rejection of custom `DOCTYPE` and non-predefined entity references.

@@ -29,13 +29,13 @@ inherit `profile-relwithdebinfo` in `CMakeUserPresets.json`.
 flowchart TD
     subgraph GUI["Main / GUI Thread (qlogg_app + qlogg_ui)"]
         QML["QML Engine & Bindings (Screen Loader, DesignTokens, MultiEffect)"]
-        Paint["LogViewportItem::paint() & MatchOverviewBarItem::paint()"]
-        Fetch["fetchRow(): readSpan, decode, HighlighterEngine, extractVisibleSpans"]
+        Paint["LogViewportItem::updatePolish() / updatePaintNode() & MatchOverviewBarItem::paint()"]
+        Fetch["fetchRow() & acquireOrRasterRowTile(): readSpan, decode, highlight, search spans"]
         Paint --> Fetch
     end
 
     subgraph RHI["QSGRenderThread"]
-        Upload["Texture Upload (m_scrollBlitCache QImage)"]
+        Upload["Texture Upload (pooled RowTile QSGTexture nodes)"]
         Compose["Scene Graph Batching, MultiEffect, Swap"]
         Upload --> Compose
     end
@@ -57,8 +57,8 @@ flowchart TD
 | Layer | What it runs | Primary tools |
 | --- | --- | --- |
 | `qlogg_core` | `pread()` I/O, chunk cache, indexing, Vectorscan/PCRE2 search, `CRoaring`, highlighting | `bench_4gb_log`, `perf`, `hotspot`, FlameGraph, `nsys`, `strace`, `pidstat` |
-| Memory & caches | 256 KiB chunks, `CRoaring` buckets, `ViewportRowCache`, `QImage` blit buffer, heap churn | `/usr/bin/time -v`, `/proc/<pid>/status`, `smaps_rollup`, `heaptrack`, Valgrind `massif`/`dhat` |
-| `qlogg_app` C++ paint | `LogViewportItem::paint()`, `fetchRow()`, `paintRowText()`, `QPainter`, `QFontMetricsF` | `bench_4gb_log --scroll-bench`, `perf`, `hotspot`, `nsys` |
+| Memory & caches | 256 KiB chunks, `CRoaring` buckets, `ViewportRowCache`, pooled `RowTile` textures, heap churn | `/usr/bin/time -v`, `/proc/<pid>/status`, `smaps_rollup`, `heaptrack`, Valgrind `massif`/`dhat` |
+| `qlogg_app` C++ render | `LogViewportItem::updatePolish()`, `updatePaintNode()`, `acquireOrRasterRowTile()`, `fetchRow()`, `QPainter` | `bench_4gb_log --scroll-bench`, `perf`, `hotspot`, `nsys` |
 | `qlogg_ui` QML | Bindings, `screenLoader`, JS previews, signal storms, QV4 allocations, pixmap cache | `qmlprofiler` (`-DQT_QML_DEBUG` build), Qt Creator (or `parse-qmlprofiler-trace.py`) |
 | Scene Graph & GPU | Texture uploads, `MultiEffect` batching, RHI backend, Wayland/EGL swap | `QSG_RENDER_TIMING=1`, `QSG_VISUALIZE`, `QSG_INFO=1`, `nsys`, `intel_gpu_top`, `nvidia-smi` |
 
@@ -78,10 +78,11 @@ in `benchmarks/bench_4gb_log.cpp`:
 | 60 Hz display vsync budget | `16.67 ms` | Qt Quick frame cadence |
 | Stutter / stall thresholds | `> 33 ms` stutter, `> 50 ms` stall | 60 Hz frame pacing |
 
-`LogViewportItem` already ships a `QImage m_scrollBlitCache` with
-`std::memmove` row shifting. It remains a `QQuickPaintedItem` (`RenderTarget::Image`)
-rather than a custom `QSGNode`, and selection, cursor, gutter, bookmarks,
-highlighter spans, and search matches all paint inline inside `paintRowText()`.
+`LogViewportItem` inherits `QQuickItem` and implements `updatePaintNode()`
+using a pooled `RowTile` cache (`m_rowTiles`, capped at
+`kMaxPooledRowTiles = 256` and `kMaxPooledTileBytes = 24 MiB`), with a headless
+`paint(QPainter*)` helper for tests. `MatchOverviewBarItem` remains a
+`QQuickPaintedItem` (`RenderTarget::Image`).
 
 ## Setup and profiling builds
 
@@ -384,11 +385,11 @@ work by thread role:
 
 | Component | Location / symbol | What to watch in samples |
 | --- | --- | --- |
-| `LineIndexer` | `start()`, `lineByteRange()` | `start()` holds `mutex_` across the 4 MiB byte-by-byte `isLfUnit()` loop (no `memchr`/SIMD). `lineByteRange()` reads through `ChunkCacheCoordinator` into a 64 KiB buffer and scans byte-by-byte. |
-| `SearchCoordinator` | `readExactFromSource()`, `isValidUtf8()`, `sanitizeUtf8ToReplacement()`, `buildLineStarts()`, `mergeMutex`, `exportMatches()` | Per-slice sequential cursor opens lock `PreadByteSource::mutex_`. `isValidUtf8()` scans the full 4 MiB slice byte-by-byte before matching. `buildLineStarts()` calls `std::string_view::find('\n')` per line. `exportMatches()` opens a cursor per match row with `fsync` + `rename`. |
-| `VectorscanSearchBackend` | `onVectorscanMatch()`, `stripSingleTrailingCrPerLine()`, `sanitizeLineUtf8()` | `HS_MODE_BLOCK` returns `HS_SCAN_TERMINATED` on every match and resumes after `\n`, so call overhead scales as `O(matching lines)`. CR stripping adds a copy on CRLF files when patterns contain `.`. Thread-local `hs_clone_scratch()` caches per `dbId`. |
-| `Pcre2SearchBackend` | `scanSingleLine()`, `scanValidatedUtf8Block()`, `scanBlock()`, `extractVisibleSpans()` | Allocates and frees `pcre2_match_data_create_8()` / `pcre2_match_data_free_8()` on every call. Check Stage 1 limits (`100000` / `2500` / `16 MiB`), Stage 2 limits (`10000` / `500` / `4 MiB`), and W^X interpreter fallback. |
-| `ChunkCacheCoordinator` | `evictIfNeededLocked()`, `invalidateTabFromOffset()`, `clearTab()`, `releaseTab()` | Single `std::mutex mutex_` guards `entries_`, `lru_`, `tabs_`, and `inFlight_`. Eviction reverse-walks `lru_` up to 3 passes checking `use_count() == 1`. Tab invalidation and release scan the full `entries_` map. |
+| `LineIndexer` | `start()`, `lineByteRange()` | Uses `std::memchr` newline scanning on aligned byte runs with `isLfUnit()` fallback for multi-byte units. Watch lock hold times across 4 MiB buffers and 64 KiB random-seek scans. |
+| `SearchCoordinator` | `readExactFromSource()`, `isValidUtf8()`, `sanitizeUtf8ToReplacement()`, `buildLineStarts()`, `mergeMutex`, `exportMatches()` | Per-slice sequential cursor opens lock `PreadByteSource::mutex_`. `isValidUtf8()` scans the full 4 MiB slice before matching. `buildLineStarts()` calls `std::string_view::find('\n')` per line. `exportMatches()` opens a cursor per match row with `fsync` + `rename`. |
+| `VectorscanSearchBackend` | `onVectorscanMatch()`, `stripSingleTrailingCrPerLine()`, `sanitizeLineUtf8()` | `HS_MODE_BLOCK` returns `HS_SCAN_TERMINATED` on every match and resumes after `\n`, so callback overhead scales as `O(matching lines)`. Uses thread-local scratch, CR-stripping, and UTF-8 sanitization buffers. |
+| `Pcre2SearchBackend` | `scanSingleLine()`, `scanValidatedUtf8Block()`, `scanBlock()`, `extractVisibleSpans()` | Reuses thread-local `pcre2_match_data_8` (`ThreadMatchContext`). Check Stage 1 limits (`100000` / `2500` / `16 MiB`), Stage 2 limits (`10000` / `500` / `4 MiB`), and W^X interpreter fallback. |
+| `ChunkCacheCoordinator` | `evictIfNeededLocked()`, `invalidateTabFromOffset()`, `clearTab()`, `releaseTab()` | Single `std::mutex mutex_` guards `entries_`, `lru_`, `tabs_`, and `inFlight_`. Per-tab `tabLru` speeds per-tab invalidation; eviction reverse-walks entries checking `use_count() == 1`. |
 | `MatchSet` | `buildSnapshot()`, `lineAtDisplayRow()` | `buildSnapshot()` clones dirty 65,536-line `CRoaring` buckets via `roaring_bitmap_copy()` at 25 Hz. Inverted `NOT` lookups run a 16-step binary search calling `roaring_bitmap_rank()`. |
 | `HighlighterEngine` | `flattenLastWins()` | Allocates `std::vector<Event>`, sorts, and tracks active intervals in `std::set<std::size_t>` for up to 16 PCRE2 rules and 4096 raw spans per line. |
 
@@ -435,9 +436,9 @@ Primary memory owners to separate in heap profiles:
 - 256 KiB random-access chunks inside `ChunkCacheCoordinator` (`kChunkBytes`)
 - Segmented 65,536-line `CRoaring` buckets (`buckets` + `excludedBuckets`)
 - `ViewportRowCache` (`<= 256` rows, `<= 8 MiB` decoded bytes per pane)
-- `QImage m_scrollBlitCache` (`width * height * effectiveScale^2 * 4` bytes)
-- Transient allocations from `Pcre2SearchBackend` (`pcre2_match_data_*`) and
-  `HighlighterEngine::flattenLastWins()`
+- Pooled `RowTile` backing images inside `LogViewportItem`
+  (`kMaxPooledRowTiles = 256`, `kMaxPooledTileBytes = 24 MiB`)
+- Transient allocations from `HighlighterEngine::flattenLastWins()`
 
 ### Disk I/O and syscall tracing
 
@@ -514,16 +515,17 @@ Key JSON fields:
   `.qtd` files, not evictions alone).
 - `hotspots`: top 30 `(filename, line, type)` entries sorted by total time.
 
-`qmlprofiler` stops at the `QQuickPaintedItem` boundary. It records the outer
-`paint` / scene-graph cost, but it does not itemize C++ inside
-`LogViewportItem::paint()` (`fetchRow()`, `readSpan()`, decoding, PCRE2
-highlighting, `std::memmove`, or `QPainter`). Always pair `qmlprofiler` with
-native CPU sampling (`perf` or `nsys`).
+`qmlprofiler` stops at the C++ `QQuickItem` / `QQuickPaintedItem` boundary. It
+records outer polish and scene-graph costs, not C++ inside
+`LogViewportItem::updatePolish()`, `acquireOrRasterRowTile()`, `fetchRow()`, or
+`updatePaintNode()`. Pair `qmlprofiler` with native CPU sampling (`perf` or
+`nsys`).
 
 ### Scene Graph and RHI diagnostics
 
-Separate GUI-thread `polish`/`sync` (where `QQuickPaintedItem::paint()` runs)
-from `QSGRenderThread` `render`/`swap` (texture upload of `m_scrollBlitCache`).
+Separate GUI-thread `polish`/`sync` (where `LogViewportItem::updatePolish()`
+and `MatchOverviewBarItem::paint()` run) from `QSGRenderThread` `render`/`swap`
+(texture upload of dirty `RowTile` nodes).
 `QSG_INFO=1` shows whether Qt selected the `basic` render loop (common on
 Wayland, where `polish`, `sync`, `render`, and `swap` all run on the GUI
 thread and no `QSGRenderThread` appears) or the `threaded` loop, and whether
@@ -573,13 +575,12 @@ DRI_PRIME=1 \
 Record the interactive app with `perf` and filter by thread name in `hotspot`
 or `perf report`:
 
-- GUI thread symbols: `LogViewportItem::paint`, `fetchRow`, `paintRowText`
-  (`O(chars * spans)` loop over `row.spans` plus `QString::fromUtf8` and
-  `painter->drawText` per run), `QPainter`, `QFontMetricsF`,
-  `HighlighterEngine::evaluateLine`, `ISearchBackend::extractVisibleSpans`, and
-  `MatchOverviewBarItem::paint`.
-- `QSGRenderThread` symbols: `m_scrollBlitCache` texture upload, `MultiEffect`
-  shader passes, swapchain waits, and Wayland/EGL frame sync.
+- GUI thread symbols: `LogViewportItem::updatePolish`, `acquireOrRasterRowTile`,
+  `fetchRow`, `QPainter`, `QFontMetricsF`, `HighlighterEngine::evaluateLine`,
+  `ISearchBackend::extractVisibleSpans`, and `MatchOverviewBarItem::paint`.
+- `QSGRenderThread` symbols: `LogViewportItem::updatePaintNode`, `RowTile`
+  texture upload, `MultiEffect` shader passes, swapchain waits, and Wayland/EGL
+  frame sync.
 
 ### GUI scenario checklist
 
@@ -588,30 +589,27 @@ Test each scenario individually so traces stay attributable:
 - Cold startup: `loadBundledFontsAndCjkFallbacks()` (7 TTFs),
   `DiagnosticsReporter::refresh()` before `Main.qml` loads, and synchronous
   `screenLoader` creation of `MainLogViewerScreen`.
-- Continuous scroll (no-wrap vs soft-wrap): compare `m_scrollBlitCache`
-  `std::memmove` row shifting against `paintWrappedFull()`, which bypasses the
-  blit cache and recomputes `computeWrapBreaks()` every frame.
-- Fractional HiDPI scaling: test `QT_SCALE_FACTOR=1.25` and `1.5`. When
-  `m_rowHeight * effectiveScale` is non-integer (`exactRowPx` check in
-  `LogViewportItem.cpp`), scroll-blit shifting turns off and `QImage` memory
-  grows with `effectiveScale^2`.
-- Live 25 Hz search: `LogTabController::matchSetUpdated` wipes `m_rowCache` and
-  invalidates `m_scrollBlitCache`; `MatchOverviewBarItem::paint()` recomputes
-  overview bins and copies `marks->all()`.
+- Continuous scroll (no-wrap vs soft-wrap): compare pooled `RowTile` cache hits
+  against wrapped rows that call `computeWrapBreaks()` and rasterize extra
+  sub-row tiles.
+- Fractional HiDPI scaling: test `QT_SCALE_FACTOR=1.25` and `1.5`, checking
+  `snappedRowHeightPx()` / `snappedRowHeightLogical()` and `m_rowTileBytes`.
+- Live 25 Hz search: check `LogTabController::matchSetUpdated` invalidating
+  `m_rowCache` and `m_rowTiles`, plus `MatchOverviewBarItem::paint()`
+  recomputing overview bins.
 - Regex highlighting: `HighlighterEngine::evaluateLine()` runs synchronously on
   the GUI thread on cache miss; `highlighterChanged` clears both caches.
-- Drag selection and cursor movement: `cursorLine`, `selAnchor`, and `selActive`
-  belong to `ScrollBlitKey`, so each mouse move or arrow key invalidates the
-  entire scroll-blit buffer.
-- Tab and screen switches: switching tabs clears `m_rowCache` and frees
-  `m_scrollBlitCache`. `screenLoader` uses `asynchronous: false`, destroying and
+- Drag selection and cursor movement: verify selection/cursor overlays avoid
+  re-rasterizing unaffected `RowTile` textures (`rowTileRasterCount()`).
+- Tab and screen switches: switching tabs clears `m_rowCache` and
+  `m_rowTiles`. `screenLoader` uses `asynchronous: false`, destroying and
   recreating screens synchronously (Screen 4 instantiates
   `PreferencesSettingsScreen.qml` and calls `DiagnosticsReporter.refresh()`).
-- Theme toggles: `DesignTokens.isDark` triggers 11 color-setter invalidations per
-  `LogViewportItem`, 5 on `MatchOverviewBarItem`, and re-colorization across all
+- Theme toggles: `DesignTokens.isDark` triggers color-setter invalidations on
+  `LogViewportItem` and `MatchOverviewBarItem` plus re-colorization across
   `MultiEffect` icons.
-- Window resize: `geometryChange()` reallocates `QImage m_scrollBlitCache` when
-  the pixel size changes.
+- Window resize: check `m_rowTiles` eviction and tile rasterization count when
+  viewport width changes.
 
 ### GPU and compositor tools
 
@@ -638,11 +636,11 @@ nvidia-smi dmon -s u -d 1
 | Line 1 opens `> 100 ms` | `bench_4gb_log`, `strace -c -e pread64,openat,fstat` | `perf` on `LineIndexer::start()` |
 | Search `> 1000 ms` | `bench_4gb_log`, match density class | `perf` comparing `VectorscanSearchBackend` vs `Pcre2SearchBackend` |
 | `VmRSS > 350 MiB` | `qlogg --diagnostics`, `/proc/<pid>/status` | `heaptrack`, Valgrind `massif` |
-| High scroll `p95` / `p99` | `bench_4gb_log --scroll-bench`, `QSG_RENDER_TIMING=1` | `perf` on `LogViewportItem::paint()` & `paintRowText()` |
-| Scroll stutters only at 1.25x / 1.5x | `QT_SCALE_FACTOR=1.25`, `QSG_VISUALIZE=changes` | Inspect `exactRowPx` and `QImage` allocation size |
+| High scroll `p95` / `p99` | `bench_4gb_log --scroll-bench`, `QSG_RENDER_TIMING=1` | `perf` on `acquireOrRasterRowTile()` & `updatePaintNode()` |
+| Scroll stutters only at 1.25x / 1.5x | `QT_SCALE_FACTOR=1.25`, `QSG_VISUALIZE=changes` | Inspect `snappedRowHeightPx()` and `m_rowTileBytes` |
 | Tab/screen switch freeze | `qmlprofiler` (`logic` mode) | Qt Creator `Creating`/`Compiling` timeline (or `parse-qmlprofiler-trace.py`) |
 | Theme toggle hitch | `qmlprofiler` (`rendering` + `logic`), `QSG_VISUALIZE=batches` | Count `LogViewportItem` setter updates & `MultiEffect` passes |
-| Live search UI lag | `QSG_RENDER_TIMING=1` during active search | Check `matchSetUpdated` wiping `m_rowCache` & `m_scrollBlitCache` |
+| Live search UI lag | `QSG_RENDER_TIMING=1` during active search | Check `matchSetUpdated` invalidating `m_rowCache` & `m_rowTiles` |
 | High disk reads or `openat` spikes | `strace -c -e pread64,openat,fstat`, `pidstat -d` | Check `ChunkCacheCoordinator` eviction & sequential cursor opens |
 
 ## Gotchas
@@ -653,13 +651,14 @@ nvidia-smi dmon -s u -d 1
   (`df -T`) alongside every I/O benchmark number.
 - `QT_LOGGING_RULES=*.debug=false` in shell profiles suppresses both QLogg and
   `qt.scenegraph.time.*` logs unless overridden on the command line.
-- `qmlprofiler` cannot see inside `LogViewportItem::paint()`, and killing it
-  with `SIGINT` drops the `.qtd` file. Always close normally (or use
-  `--interactive` with `f` then `q`) and pair it with `perf` or `nsys`.
+- `qmlprofiler` stops at the C++ `QQuickItem` boundary, and killing it with
+  `SIGINT` drops the `.qtd` file. Close normally (or use `--interactive` with
+  `f` then `q`) and pair it with `perf` or `nsys`.
 - On Wayland, Qt often selects the `basic` render loop (no `QSGRenderThread`).
   Check `QSG_INFO=1` before assuming rendering runs off the GUI thread.
-- `QQuickPaintedItem::Image` uploads the full viewport texture when dirty;
-  `QSG_VISUALIZE=changes` makes unexpected invalidations obvious immediately.
+- `MatchOverviewBarItem` uses `QQuickPaintedItem::Image`, so dirty updates
+  upload its full bar texture; `QSG_VISUALIZE=changes` highlights unexpected
+  invalidations.
 - Never copy `build/profile-qml/` binaries into release packages, AppImages, or
   Flatpaks.
 - Profiling artifacts (`profiler/`, `perf.data*`, `*.qtd`, `*.nsys-rep`,

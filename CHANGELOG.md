@@ -65,3 +65,8 @@ Entries are curated from [Conventional Commits](https://www.conventionalcommits.
   only when filters, favorites, or cache quota actually changed.
 - Fixed large file line counts and cursor coordinates rendering in scientific
   notation (`e+07`) and clipping in `StatusBar`.
+- Fixed `FileWatchService` inode-reuse rotation recovery inside the `ENOENT`
+  retry window and synchronized `start()` until watches arm.
+- Fixed `qlogg_app` CMake target linkage so `CRoaring` headers retain
+  `-isystem` flags in `CodeQL` builds, and switched `aarch64` Qt 6.8.3 builds
+  to Ubuntu 24.04 (`glibc 2.39`) to match upstream `linux_gcc_arm64` binaries.
