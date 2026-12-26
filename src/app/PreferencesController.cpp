@@ -65,7 +65,7 @@ PreferencesController::PreferencesController(QObject* parent)
       m_stagingDirectoryPath(
           QString::fromStdString(qlogg::core::StagingDir::defaultBaseDir().string())),
       m_thirdPartyNoticesText(loadThirdPartyNoticesText()) {
-    if (QStyleHints* hints = QGuiApplication::styleHints(); hints != nullptr) {
+    if (const QStyleHints* hints = QGuiApplication::styleHints(); hints != nullptr) {
         connect(hints, &QStyleHints::colorSchemeChanged, this, [this](Qt::ColorScheme) {
             if (m_config.view.theme == QLatin1String("system")) {
                 emit themeChanged();
@@ -82,7 +82,7 @@ PreferencesController::PreferencesController(ConfigStore& configStore,
       m_stagingDirectoryPath(
           QString::fromStdString(qlogg::core::StagingDir::defaultBaseDir().string())),
       m_thirdPartyNoticesText(loadThirdPartyNoticesText()) {
-    if (QStyleHints* hints = QGuiApplication::styleHints(); hints != nullptr) {
+    if (const QStyleHints* hints = QGuiApplication::styleHints(); hints != nullptr) {
         connect(hints, &QStyleHints::colorSchemeChanged, this, [this](Qt::ColorScheme) {
             if (m_config.view.theme == QLatin1String("system")) {
                 emit themeChanged();

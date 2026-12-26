@@ -322,8 +322,14 @@ jobs:
               cmake --build --preset ci-coverage
               ctest --preset ci-coverage --output-on-failure
 
+              gcovr_extra=()
+              if gcovr --help 2>&1 | grep -Fq "negative_hits.warn_once_per_file"; then
+                gcovr_extra+=(--gcov-ignore-parse-errors=negative_hits.warn_once_per_file)
+              fi
+
               if [ -d src/core ]; then
                 gcovr --gcov-executable gcov \
+                  "${gcovr_extra[@]}" \
                   --exclude-throw-branches --exclude-unreachable-branches \
                   --root . --filter "src/core/" --exclude ".*moc_.*|.*qrc_.*" \
                   --fail-under-line 85 --fail-under-branch 80
@@ -333,6 +339,7 @@ jobs:
 
               if [ -d src/app ]; then
                 gcovr --gcov-executable gcov \
+                  "${gcovr_extra[@]}" \
                   --exclude-throw-branches --exclude-unreachable-branches \
                   --root . --filter "src/app/" --exclude ".*moc_.*|.*qrc_.*" \
                   --fail-under-line 75
@@ -359,7 +366,7 @@ jobs:
       - name: Install Flatpak and org.kde.Sdk//6.11
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils debugedit
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils debugedit librsvg2-common
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive flathub \
             org.kde.Platform//6.11 \

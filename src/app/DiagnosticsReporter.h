@@ -40,9 +40,9 @@ public:
 
     // No default argument: Qt 6.8 QML_SINGLETON ignores create() if default-constructible.
     explicit DiagnosticsReporter(QObject* parent);
-    DiagnosticsReporter(qlogg::core::ChunkCacheCoordinator& chunkCache,
-                        const ConfigStore& configStore, SearchEngineProbeFn searchProbe = {},
-                        QObject* parent = nullptr);
+    explicit DiagnosticsReporter(qlogg::core::ChunkCacheCoordinator& chunkCache,
+                                 const ConfigStore& configStore,
+                                 SearchEngineProbeFn searchProbe = {}, QObject* parent = nullptr);
     ~DiagnosticsReporter() override;
 
     DiagnosticsReporter(const DiagnosticsReporter&) = delete;

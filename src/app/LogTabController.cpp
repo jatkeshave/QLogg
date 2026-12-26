@@ -1097,13 +1097,12 @@ void LogTabController::requestParentFolderPortalAccess(const QUrl& folderUrl) {
         return;
     }
 
-    const int rawDirFd =
-        ::open(folderPath.toLocal8Bit().constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (rawDirFd < 0) {
+    qlogg::core::UniqueFd dirFd(
+        ::open(folderPath.toLocal8Bit().constData(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    if (!dirFd.isValid()) {
         setBanner(QStringLiteral("error"), tr("Failed to open selected folder."), {}, true);
         return;
     }
-    qlogg::core::UniqueFd dirFd(rawDirFd);
 
     struct stat st = {};
     if (::fstatat(dirFd.get(), basename.c_str(), &st, 0) != 0 || !S_ISREG(st.st_mode)) {

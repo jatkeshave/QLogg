@@ -164,7 +164,8 @@ void prettyPrintJwtSections(std::string& text, const std::stop_token& stopToken)
         }
         std::string formatted;
         std::string error;
-        const std::string_view body(text.data() + section.begin, section.end - section.begin);
+        const std::string_view body =
+            std::string_view(text).substr(section.begin, section.end - section.begin);
         if (StreamingJsonFormatter::format(body, formatted, error, stopToken)) {
             text.replace(section.begin, section.end - section.begin, formatted);
         }
