@@ -12,7 +12,6 @@
 
 #include <QClipboard>
 #include <QCoreApplication>
-#include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QStringList>
@@ -23,6 +22,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -160,15 +160,16 @@ SearchEngineProbeResult DiagnosticsReporter::defaultSearchEngineProbe() {
 }
 
 QString DiagnosticsReporter::detectCpuSimdCapabilities() {
-    QFile cpuInfo(QStringLiteral("/proc/cpuinfo"));
-    if (!cpuInfo.open(QIODevice::ReadOnly | QIODevice::Text)) {
+    std::ifstream cpuInfo("/proc/cpuinfo");
+    if (!cpuInfo.is_open()) {
         return QStringLiteral("unknown");
     }
 
     QStringList flagsLine;
-    while (!cpuInfo.atEnd()) {
-        const QByteArray raw = cpuInfo.readLine();
-        const QString line = QString::fromLatin1(raw);
+    std::string rawLine;
+    while (std::getline(cpuInfo, rawLine)) {
+        const QString line =
+            QString::fromLatin1(rawLine.data(), static_cast<qsizetype>(rawLine.size()));
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__)
         if (line.startsWith(QLatin1String("flags"))) {
             const qsizetype colon = line.indexOf(QLatin1Char(':'));

@@ -557,6 +557,9 @@ void LogTabController::openStdin(int stdinFd) {
                     guard->m_filePath = contentPath;
                     guard->attachSourceAndWatch(contentPath, true);
                 }
+                if (guard->m_res->byteSource) {
+                    static_cast<void>(guard->m_res->byteSource->refreshSize());
+                }
                 if (guard->m_res->indexer) {
                     guard->m_res->indexer->markSourceComplete();
                 }
@@ -606,6 +609,14 @@ void LogTabController::startIndexing(bool clearExisting, bool rerunSearchWhenDon
 
     std::thread([guard, res, encoding, framing, gen, isStdin, rerunSearchWhenDone,
                  stopToken = stopSource.get_token()]() {
+        if (stopToken.stop_requested() || res->closed.load(std::memory_order_acquire)) {
+            return;
+        }
+        std::lock_guard<std::mutex> runLock(res->indexRunMutex);
+        if (stopToken.stop_requested() || res->closed.load(std::memory_order_acquire)) {
+            return;
+        }
+
         auto progressFn = [guard,
                            gen](const std::shared_ptr<const qlogg::core::DocumentSnapshot>& snap) {
             if (!guard || !snap || snap->generation != gen) {
