@@ -9,6 +9,7 @@ set(_qlogg_core_test_names
     tst_stdin_spooler
     tst_encoding_detector
     tst_vectorscan_parity
+    tst_archive_and_scratchpad_limits
 )
 
 foreach(test_name IN LISTS _qlogg_core_test_names)
@@ -36,3 +37,11 @@ foreach(test_name IN LISTS _qlogg_core_test_names)
         set_tests_properties(${test_name} PROPERTIES RUN_SERIAL TRUE)
     endif()
 endforeach()
+
+if(TARGET tst_archive_and_scratchpad_limits)
+    target_link_libraries(tst_archive_and_scratchpad_limits
+        PRIVATE
+            PkgConfig::LibArchive
+            ZLIB::ZLIB
+    )
+endif()
