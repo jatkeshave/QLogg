@@ -13,6 +13,10 @@ qt_add_qml_module(qlogg_app
         AppConfig.h
         ApplicationController.h
         ApplicationController.cpp
+        ConfigStore.h
+        ConfigStore.cpp
+        DiagnosticsReporter.h
+        DiagnosticsReporter.cpp
         LoggingCategories.h
         LoggingCategories.cpp
         LogTabController.h
@@ -21,10 +25,17 @@ qt_add_qml_module(qlogg_app
         LogViewportItem.cpp
         MatchOverviewBarItem.h
         MatchOverviewBarItem.cpp
+        QtTextDecoder.h
+        QtTextDecoder.cpp
         SearchController.h
         SearchController.cpp
         SingleInstanceService.h
         SingleInstanceService.cpp
+)
+
+target_compile_definitions(qlogg_app
+    PRIVATE
+        PCRE2_CODE_UNIT_WIDTH=8
 )
 
 target_include_directories(qlogg_app
@@ -46,6 +57,7 @@ target_link_libraries(qlogg_app
         Qt6::Network
     PRIVATE
         qlogg_core
+        PkgConfig::PCRE2_8
         qlogg_warnings
         qlogg_sanitizers
 )
