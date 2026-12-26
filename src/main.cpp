@@ -2,25 +2,27 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "ApplicationController.h"
+#include "ConfigStore.h"
+#include "DiagnosticsReporter.h"
 #include "LoggingCategories.h"
+#include "PreferencesController.h"
 #include "SingleInstanceService.h"
 
+#include "qlogg/core/ChunkCacheCoordinator.h"
+#include "qlogg/core/StagingDir.h"
 #include "qlogg/core/StdinSpooler.h"
 
 #include <QCommandLineOption>
 #include <QCommandLineParser>
-#include <QDir>
-#include <QFileInfo>
 #include <QFont>
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
-#include <QSysInfo>
 #include <QTextStream>
 #include <QUrl>
+#include <QWindow>
 
-#include <cstdlib>
 #include <string_view>
 
 namespace {
@@ -58,21 +60,6 @@ void loadBundledFontsAndCjkFallbacks() {
     QFont::insertSubstitutions(QStringLiteral("Inter"), {QStringLiteral("Noto Sans CJK SC")});
     QFont::insertSubstitutions(QStringLiteral("Space Grotesk"),
                                {QStringLiteral("Noto Sans CJK SC")});
-}
-
-void printDiagnostics(QTextStream& out) {
-    out << "QLogg Diagnostics (Phase 1)\n";
-    out << "App Version: " << QCoreApplication::applicationVersion() << '\n';
-    out << "Qt Compile Version: " << QStringLiteral(QT_VERSION_STR) << '\n';
-    out << "Qt Runtime Version: " << QString::fromLatin1(qVersion()) << '\n';
-    out << "QPA Platform: " << QGuiApplication::platformName() << '\n';
-    out << "Build ABI: " << QSysInfo::buildAbi() << '\n';
-    out << "CPU Architecture: " << QSysInfo::currentCpuArchitecture() << '\n';
-    out << "Kernel: " << QSysInfo::kernelType() << ' ' << QSysInfo::kernelVersion() << '\n';
-    out << "Search Engine: PCRE2-JIT (Vectorscan Phase 2)\n";
-    out << "Flatpak Info Present: "
-        << (QFileInfo::exists(QStringLiteral("/.flatpak-info")) ? "yes" : "no") << '\n';
-    out.flush();
 }
 
 } // namespace
@@ -130,7 +117,12 @@ int main(int argc, char* argv[]) {
     }
 
     if (parser.isSet(diagnosticsOption)) {
-        printDiagnostics(out);
+        qlogg::core::ChunkCacheCoordinator diagCache;
+        qlogg::app::ConfigStore diagConfig;
+        diagConfig.loadConfig();
+        qlogg::app::DiagnosticsReporter reporter(diagCache, diagConfig);
+        out << reporter.formatPlainText();
+        out.flush();
         return 0;
     }
 
@@ -148,7 +140,8 @@ int main(int argc, char* argv[]) {
         return qlogg::core::StdinSpooler::kTtyExitCode;
     }
 
-    const bool skipIpc = parser.isSet(newWindowOption) || stdinMode;
+    const bool newWindowMode = parser.isSet(newWindowOption);
+    const bool skipIpc = newWindowMode || stdinMode;
 
     qlogg::app::SingleInstanceService ipcService;
     if (!skipIpc) {
@@ -162,15 +155,33 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    static_cast<void>(qlogg::core::StagingDir::cleanupOrphans());
     loadBundledFontsAndCjkFallbacks();
 
     qlogg::app::ApplicationController appController;
     qlogg::app::ApplicationController::setInstance(&appController);
+    qlogg::app::PreferencesController::setInstance(appController.preferencesController());
+
+    qlogg::app::DiagnosticsReporter diagnosticsReporter(appController.chunkCache(),
+                                                        appController.configStore());
+    diagnosticsReporter.setPortalStateProbe(
+        [&appController]() { return appController.hasAnyPortalTab(); });
+    diagnosticsReporter.refresh();
+    qlogg::app::DiagnosticsReporter::setInstance(&diagnosticsReporter);
 
     if (!skipIpc) {
         QObject::connect(&ipcService, &qlogg::app::SingleInstanceService::openFilesRequested,
                          &appController, &qlogg::app::ApplicationController::handleIpcOpenFiles);
     }
+
+    bool sessionFlushed = false;
+    auto flushSessionOnce = [&]() {
+        if (!sessionFlushed && !stdinMode && !newWindowMode) {
+            appController.saveSession();
+            sessionFlushed = true;
+        }
+    };
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, flushSessionOnce);
 
     QQmlApplicationEngine engine;
     QObject::connect(
@@ -178,6 +189,20 @@ int main(int argc, char* argv[]) {
         []() { QCoreApplication::exit(1); }, Qt::QueuedConnection);
 
     engine.loadFromModule(QStringLiteral("QLogg.Ui"), QStringLiteral("Main"));
+
+    if (!stdinMode && !newWindowMode) {
+        const auto& savedSession = appController.sessionState();
+        for (QObject* rootObj : engine.rootObjects()) {
+            if (auto* win = qobject_cast<QWindow*>(rootObj); win != nullptr) {
+                win->resize(savedSession.windowWidth, savedSession.windowHeight);
+                if (savedSession.maximized) {
+                    win->setWindowState(Qt::WindowMaximized);
+                }
+                break;
+            }
+        }
+        appController.restoreSession();
+    }
 
     if (stdinMode) {
         appController.openStdinTab();
@@ -191,7 +216,10 @@ int main(int argc, char* argv[]) {
     }
 
     const int rc = app.exec();
+    flushSessionOnce();
     ipcService.stopListening();
+    qlogg::app::DiagnosticsReporter::setInstance(nullptr);
+    qlogg::app::PreferencesController::setInstance(nullptr);
     qlogg::app::ApplicationController::setInstance(nullptr);
     return rc;
 }

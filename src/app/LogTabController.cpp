@@ -4,7 +4,9 @@
 #include "LogTabController.h"
 
 #include "LoggingCategories.h"
+#include "QtTextDecoder.h"
 
+#include "qlogg/core/EncodingDetector.h"
 #include "qlogg/core/PreadByteSource.h"
 #include "qlogg/core/StdinSpooler.h"
 
@@ -19,6 +21,8 @@
 #include <system_error>
 #include <thread>
 #include <unistd.h>
+#include <utility>
+#include <vector>
 
 namespace qlogg::app {
 
@@ -28,12 +32,13 @@ LogTabController::LogTabController(QObject* parent) : QObject(parent) {
 
 LogTabController::LogTabController(qlogg::core::TabId tabId,
                                    qlogg::core::ChunkCacheCoordinator& cache,
-                                   std::size_t workerThreads, QObject* parent)
+                                   std::size_t workerThreads, QObject* parent,
+                                   std::shared_ptr<const qlogg::core::ITextDecoder> decoder)
     : QObject(parent), m_tabId(tabId), m_cache(&cache), m_workerThreads(workerThreads) {
     m_search.attachTabController(this);
     m_res = std::make_shared<Resources>();
     m_res->marks = std::make_shared<qlogg::core::LineMarks>();
-    m_res->decoder = std::make_shared<qlogg::core::AsciiUtf8Utf16Decoder>();
+    m_res->decoder = decoder ? std::move(decoder) : std::make_shared<QtTextDecoder>();
     m_res->cache = m_cache;
     m_res->tabId = m_tabId;
 }
@@ -96,6 +101,105 @@ void LogTabController::openFile(const QString& path) {
     attachSourceAndWatch(path, false);
 }
 
+void LogTabController::openFileWithSession(const QString& path, const QString& encodingName,
+                                           qint64 topLine, int leftColumn, bool followTail,
+                                           const QList<qint64>& bookmarks) {
+    if (!encodingName.trimmed().isEmpty()) {
+        m_hasExplicitEncodingOverride = true;
+        m_encoding = encodingFromString(encodingName);
+        emit encodingChanged();
+    }
+    m_pendingRestoreTopLine = std::max<qint64>(0, topLine);
+    setLeftColumn(leftColumn);
+    if (m_res && m_res->marks && !bookmarks.isEmpty()) {
+        m_res->marks->clear();
+        for (const qint64 line : bookmarks) {
+            if (line >= 0) {
+                m_res->marks->toggle(line);
+            }
+        }
+        m_hasRestoredBookmarks = true;
+        emit bookmarksChanged();
+    }
+    openFile(path);
+    setFollowTail(followTail);
+}
+
+void LogTabController::detectEncodingAndLineEnding() {
+    if (!m_res || !m_res->byteSource) {
+        return;
+    }
+    const std::size_t sampleSize = static_cast<std::size_t>(
+        std::min<std::uint64_t>(m_res->byteSource->size(), qlogg::core::kEncodingSampleBytes));
+    if (sampleSize == 0U) {
+        if (!m_hasExplicitEncodingOverride) {
+            m_encoding = m_fallbackEncoding;
+            emit encodingChanged();
+        }
+        m_lineEnding = qlogg::core::LineEndingMode::Lf;
+        return;
+    }
+
+    std::vector<std::byte> sample(sampleSize);
+    const auto readRes =
+        m_res->byteSource->readSpan(0U, std::span<std::byte>(sample.data(), sample.size()));
+    if (!qlogg::core::isOk(readRes)) {
+        return;
+    }
+    const std::size_t got = std::get<std::size_t>(readRes);
+    const std::span<const std::byte> sampleSpan(sample.data(), got);
+
+    if (!m_hasExplicitEncodingOverride) {
+        const auto detected = qlogg::core::detectEncoding(sampleSpan, m_fallbackEncoding);
+        const bool encChanged = (m_encoding != detected.encoding);
+        m_encoding = detected.encoding;
+        m_lineEnding = detected.lineEnding;
+        if (encChanged) {
+            emit encodingChanged();
+        }
+    } else {
+        m_lineEnding = qlogg::core::classifyLineEndingMode(
+            sampleSpan, qlogg::core::framingClassForEncoding(m_encoding));
+    }
+}
+
+void LogTabController::reclassifyLineEnding() {
+    if (!m_res || !m_res->byteSource) {
+        return;
+    }
+    const std::size_t sampleSize = static_cast<std::size_t>(
+        std::min<std::uint64_t>(m_res->byteSource->size(), qlogg::core::kEncodingSampleBytes));
+    if (sampleSize == 0U) {
+        m_lineEnding = qlogg::core::LineEndingMode::Lf;
+        return;
+    }
+    std::vector<std::byte> sample(sampleSize);
+    const auto readRes =
+        m_res->byteSource->readSpan(0U, std::span<std::byte>(sample.data(), sample.size()));
+    if (!qlogg::core::isOk(readRes)) {
+        return;
+    }
+    const std::size_t got = std::get<std::size_t>(readRes);
+    m_lineEnding =
+        qlogg::core::classifyLineEndingMode(std::span<const std::byte>(sample.data(), got),
+                                            qlogg::core::framingClassForEncoding(m_encoding));
+}
+
+void LogTabController::checkDecoderFallbackBanner() {
+    if (!m_res || !m_res->decoder) {
+        return;
+    }
+    if (const auto* qtDecoder = dynamic_cast<const QtTextDecoder*>(m_res->decoder.get());
+        qtDecoder != nullptr && qtDecoder->hadDecoderFallback()) {
+        const QString failedEnc = encodingToString(qtDecoder->lastFallbackEncoding());
+        qtDecoder->clearDecoderFallbackFlag();
+        setBanner(QStringLiteral("warn"),
+                  tr("ICU codec '%1' is unavailable; fell back to UTF-8 with U+FFFD replacement.")
+                      .arg(failedEnc),
+                  {}, true);
+    }
+}
+
 void LogTabController::attachSourceAndWatch(const QString& path, bool isStdin) {
     auto opened = qlogg::core::PreadByteSource::open(path.toStdString(), m_tabId, *m_cache);
     if (!qlogg::core::isOk(opened)) {
@@ -119,11 +223,16 @@ void LogTabController::attachSourceAndWatch(const QString& path, bool isStdin) {
     m_fileSizeBytes = static_cast<qint64>(m_res->byteSource->size());
     m_fileSizeText = formatFileSize(static_cast<std::uint64_t>(m_fileSizeBytes));
 
+    detectEncodingAndLineEnding();
+
     if (!isStdin) {
         m_res->watcher = std::make_unique<qlogg::core::FileWatchService>();
+        qlogg::core::WatchOptions watchOpts;
+        watchOpts.pollIntervalMs = m_pollIntervalMs;
+        watchOpts.statFsFn = m_statFsFnForTesting;
         QPointer<LogTabController> guard(this);
         auto watchRes = m_res->watcher->start(
-            path.toStdString(), qlogg::core::WatchOptions{},
+            path.toStdString(), std::move(watchOpts),
             [guard](qlogg::core::WatchEventKind kind, const qlogg::core::FileIdentity& identity) {
                 if (!guard) {
                     return;
@@ -361,10 +470,25 @@ void LogTabController::startIndexing(bool clearExisting, bool rerunSearchWhenDon
                         emit guard->totalLinesChanged();
                     }
                     emit guard->snapshotUpdated();
+                    if (guard->m_hasRestoredBookmarks && guard->m_res && guard->m_res->marks) {
+                        guard->m_res->marks->pruneBeyond(finalSnap->totalLines);
+                        guard->m_hasRestoredBookmarks = false;
+                        emit guard->bookmarksChanged();
+                    }
+                    if (guard->m_pendingRestoreTopLine.has_value() && finalSnap->totalLines > 0) {
+                        const qint64 clampedTop = std::clamp<qint64>(
+                            *guard->m_pendingRestoreTopLine, 0, finalSnap->totalLines - 1);
+                        guard->m_pendingRestoreTopLine.reset();
+                        guard->setTopLine(clampedTop);
+                        if (!guard->m_followTail) {
+                            emit guard->jumpRequested(clampedTop);
+                        }
+                    }
                     if (guard->m_followTail && finalSnap->totalLines > 0) {
                         emit guard->jumpRequested(finalSnap->totalLines - 1);
                     }
                 }
+                guard->checkDecoderFallbackBanner();
                 guard->updateStatusTexts();
                 emit guard->statusChanged();
                 if (rerunSearchWhenDone && guard->m_hasActiveSearchQuery) {
@@ -418,6 +542,7 @@ void LogTabController::startTailScan() {
                     updatedMs->totalMatches(inv), updatedMs->indeterminateCount,
                     updatedMs->oversizedSkippedCount, static_cast<double>(updatedMs->elapsedMs));
                 emit guard->matchSetUpdated();
+                guard->checkDecoderFallbackBanner();
                 guard->updateStatusTexts();
                 emit guard->statusChanged();
             },
@@ -491,6 +616,7 @@ void LogTabController::handleWatchEvent(qlogg::core::WatchEventKind kind,
             m_res->marks->clear();
             emit bookmarksChanged();
         }
+        reclassifyLineEnding();
         emit fileInfoChanged();
         startIndexing(true, m_hasActiveSearchQuery);
         break;
@@ -499,8 +625,10 @@ void LogTabController::handleWatchEvent(qlogg::core::WatchEventKind kind,
         setBanner(QStringLiteral("warn"), tr("Source file was deleted or moved on disk"), {}, true);
         break;
     case qlogg::core::WatchEventKind::WatchFallbackActivated:
-        setBanner(QStringLiteral("info"),
-                  tr("inotify watch limit reached; switched to 250 ms polling."), {}, true);
+        setBanner(
+            QStringLiteral("info"),
+            tr("inotify watch limit reached; switched to %1 ms polling.").arg(m_pollIntervalMs), {},
+            true);
         break;
     }
 }
@@ -538,11 +666,13 @@ void LogTabController::setEncodingOverride(const QString& encodingName) {
 }
 
 void LogTabController::setEncodingOverrideId(qlogg::core::EncodingId encoding) {
+    m_hasExplicitEncodingOverride = true;
     if (m_encoding == encoding) {
         return;
     }
     cancelActiveWorkers();
     m_encoding = encoding;
+    reclassifyLineEnding();
     ++m_generation;
     emit encodingChanged();
     if (m_res && m_res->marks) {
@@ -552,11 +682,40 @@ void LogTabController::setEncodingOverrideId(qlogg::core::EncodingId encoding) {
     startIndexing(true, m_hasActiveSearchQuery);
 }
 
+void LogTabController::setDefaultFallbackEncoding(qlogg::core::EncodingId encoding) {
+    m_fallbackEncoding = encoding;
+}
+
 void LogTabController::setWorkerThreadCount(std::size_t count) {
     m_workerThreads = count;
     if (m_res && m_res->searchCoordinator) {
         m_res->searchCoordinator->setWorkerThreadCount(count);
     }
+}
+
+void LogTabController::setPreferVectorscan(bool prefer) {
+    m_preferVectorscan = prefer;
+}
+
+void LogTabController::setPollIntervalMs(int intervalMs) {
+    m_pollIntervalMs = std::max(50, intervalMs);
+    if (m_res && m_res->watcher) {
+        m_res->watcher->setPollIntervalMs(m_pollIntervalMs);
+    }
+}
+
+void LogTabController::setPerTabCacheMiB(int mib) {
+    const int clamped = std::max(1, mib);
+    if (m_perTabCacheMiB == clamped) {
+        return;
+    }
+    m_perTabCacheMiB = clamped;
+    updateStatusTexts();
+    emit statusChanged();
+}
+
+void LogTabController::setStatFsFnForTesting(qlogg::core::StatFsFn statFsFn) {
+    m_statFsFnForTesting = std::move(statFsFn);
 }
 
 void LogTabController::setWindowedFallbackIndicator(bool active) {
@@ -813,7 +972,7 @@ void LogTabController::runSearch() {
     }
     m_res->searchCoordinator->cancel();
 
-    const auto query = m_search.buildQuery(true);
+    const auto query = m_search.buildQuery(m_preferVectorscan);
     const auto lineEnding = m_lineEnding;
     const auto gen = m_generation;
     auto res = m_res;
@@ -879,6 +1038,7 @@ void LogTabController::runSearch() {
                         finalMs->oversizedSkippedCount, static_cast<double>(finalMs->elapsedMs));
                     emit guard->matchSetUpdated();
                 }
+                guard->checkDecoderFallbackBanner();
                 guard->updateStatusTexts();
                 emit guard->statusChanged();
             },
@@ -1077,7 +1237,7 @@ void LogTabController::updateStatusTexts() {
     } else if (m_isIndexing) {
         m_tailCacheStatusText = tr("Idx…");
     } else {
-        m_tailCacheStatusText = QStringLiteral("64 MiB");
+        m_tailCacheStatusText = QStringLiteral("%1 MiB").arg(m_perTabCacheMiB);
     }
 }
 

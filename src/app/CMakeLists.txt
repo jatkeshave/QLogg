@@ -25,6 +25,8 @@ qt_add_qml_module(qlogg_app
         LogViewportItem.cpp
         MatchOverviewBarItem.h
         MatchOverviewBarItem.cpp
+        PreferencesController.h
+        PreferencesController.cpp
         QtTextDecoder.h
         QtTextDecoder.cpp
         SearchController.h

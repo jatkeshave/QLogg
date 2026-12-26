@@ -18,6 +18,7 @@
 #include "qlogg/core/StagingDir.h"
 #include "qlogg/core/Types.h"
 
+#include <QList>
 #include <QObject>
 #include <QString>
 #include <QUrl>
@@ -64,7 +65,8 @@ class LogTabController : public QObject {
 public:
     explicit LogTabController(QObject* parent = nullptr);
     LogTabController(qlogg::core::TabId tabId, qlogg::core::ChunkCacheCoordinator& cache,
-                     std::size_t workerThreads, QObject* parent = nullptr);
+                     std::size_t workerThreads, QObject* parent = nullptr,
+                     std::shared_ptr<const qlogg::core::ITextDecoder> decoder = nullptr);
     ~LogTabController() override;
 
     LogTabController(const LogTabController&) = delete;
@@ -73,6 +75,8 @@ public:
     LogTabController& operator=(LogTabController&&) = delete;
 
     void openFile(const QString& path);
+    void openFileWithSession(const QString& path, const QString& encodingName, qint64 topLine,
+                             int leftColumn, bool followTail, const QList<qint64>& bookmarks);
     void openStdin(int stdinFd = 0);
     void shutdownDetached();
 
@@ -186,9 +190,27 @@ public:
     std::shared_ptr<const qlogg::core::ITextDecoder> textDecoder() const;
 
     void setEncodingOverrideId(qlogg::core::EncodingId encoding);
+    void setDefaultFallbackEncoding(qlogg::core::EncodingId encoding);
     void setWorkerThreadCount(std::size_t count);
+    void setPreferVectorscan(bool prefer);
+    void setPollIntervalMs(int intervalMs);
+    void setPerTabCacheMiB(int mib);
+    void setStatFsFnForTesting(qlogg::core::StatFsFn statFsFn);
     void setWindowedFallbackIndicator(bool active);
     void setActiveTab(bool active);
+
+    [[nodiscard]] bool isStdinTab() const noexcept {
+        return m_isStdin;
+    }
+    [[nodiscard]] qlogg::core::ContentGeneration contentGeneration() const noexcept {
+        return m_generation;
+    }
+    [[nodiscard]] qlogg::core::LineEndingMode lineEndingMode() const noexcept {
+        return m_lineEnding;
+    }
+    [[nodiscard]] bool isEscalatedToFolderPortal() const noexcept {
+        return m_res && m_res->folderPortalDirFd.isValid();
+    }
 
     Q_INVOKABLE void setEncodingOverride(const QString& encodingName);
     Q_INVOKABLE void jumpToLine(qint64 oneBasedLine);
@@ -265,6 +287,9 @@ private:
                    bool dismissible = true, bool isPortalAction = false);
     void updateStatusTexts();
     void cancelActiveWorkers();
+    void detectEncodingAndLineEnding();
+    void reclassifyLineEnding();
+    void checkDecoderFallbackBanner();
     void attachSourceAndWatch(const QString& path, bool isStdin);
 
     qlogg::core::TabId m_tabId = 0;
@@ -278,7 +303,15 @@ private:
 
     qlogg::core::ContentGeneration m_generation = 1;
     qlogg::core::EncodingId m_encoding = qlogg::core::EncodingId::Utf8;
+    qlogg::core::EncodingId m_fallbackEncoding = qlogg::core::EncodingId::Utf8;
     qlogg::core::LineEndingMode m_lineEnding = qlogg::core::LineEndingMode::Lf;
+    bool m_hasExplicitEncodingOverride = false;
+    bool m_preferVectorscan = true;
+    int m_pollIntervalMs = 250;
+    int m_perTabCacheMiB = 64;
+    qlogg::core::StatFsFn m_statFsFnForTesting;
+    std::optional<qint64> m_pendingRestoreTopLine;
+    bool m_hasRestoredBookmarks = false;
 
     QString m_filePath;
     QString m_canonicalPath;

@@ -63,10 +63,32 @@ add_test(
     COMMAND tst_config_store
 )
 
+qt_add_executable(tst_controllers_and_diagnostics
+    tst_controllers_and_diagnostics.cpp
+)
+
+target_link_libraries(tst_controllers_and_diagnostics
+    PRIVATE
+        qlogg_app
+        qlogg_appplugin
+        qlogg_core
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Test
+        qlogg_warnings
+        qlogg_sanitizers
+)
+
+add_test(
+    NAME tst_controllers_and_diagnostics
+    COMMAND tst_controllers_and_diagnostics
+)
+
 set_tests_properties(
     tst_single_instance_ipc
     tst_log_viewport_64bit
     tst_config_store
+    tst_controllers_and_diagnostics
     PROPERTIES
         RUN_SERIAL TRUE
 )
