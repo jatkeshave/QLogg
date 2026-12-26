@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 Keshav Jat
+# SPDX-License-Identifier: Apache-2.0
+
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=QLogg
+GenericName=Log Viewer
+Comment=Read-only Linux Material 3 large log viewer
+Exec=@QLOGG_DESKTOP_EXEC@
+Icon=io.github.jatkeshave.QLogg
+Terminal=false
+Categories=Development;Utility;
+Keywords=log;logs;viewer;regex;grep;tail;archive;diagnostics;
+MimeType=text/plain;text/x-log;application/gzip;application/x-bzip2;application/x-xz;application/zstd;application/zip;application/x-tar;application/x-compressed-tar;
+StartupNotify=true
+StartupWMClass=io.github.jatkeshave.QLogg

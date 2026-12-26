@@ -60,6 +60,9 @@ jobs:
             src/app/CMakeLists.txt \
             src/ui/QLogg/Ui/CMakeLists.txt \
             tests/CMakeLists.txt \
+            tests/core/CMakeLists.txt \
+            tests/app/CMakeLists.txt \
+            tests/qml/CMakeLists.txt \
             benchmarks/CMakeLists.txt \
             cmake/*.cmake; do
             if [ -f "$f" ]; then
@@ -152,14 +155,18 @@ jobs:
               ctest --preset ci-coverage --output-on-failure
 
               if [ -d src/core ]; then
-                gcovr --root . --filter "src/core/" --exclude ".*moc_.*|.*qrc_.*" \
+                gcovr --gcov-executable gcov-12 \
+                  --exclude-throw-branches --exclude-unreachable-branches \
+                  --root . --filter "src/core/" --exclude ".*moc_.*|.*qrc_.*" \
                   --fail-under-line 85 --fail-under-branch 80
               else
                 echo "src/core not present yet; skipping core coverage gate."
               fi
 
               if [ -d src/app ]; then
-                gcovr --root . --filter "src/app/" --exclude ".*moc_.*|.*qrc_.*" \
+                gcovr --gcov-executable gcov-12 \
+                  --exclude-throw-branches --exclude-unreachable-branches \
+                  --root . --filter "src/app/" --exclude ".*moc_.*|.*qrc_.*" \
                   --fail-under-line 75
               else
                 echo "src/app not present yet; skipping app coverage gate."

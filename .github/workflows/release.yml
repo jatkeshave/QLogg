@@ -1,0 +1,385 @@
+# SPDX-FileCopyrightText: 2026 Keshav Jat
+# SPDX-License-Identifier: Apache-2.0
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate-release-metadata:
+    name: Validate release metadata (read-only)
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install metadata validation tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            appstream \
+            desktop-file-utils \
+            python3
+
+      - name: Validate tagged version in CMakeLists.txt, CHANGELOG.md, and metainfo.xml
+        id: meta
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${TAG_NAME}" =~ ^v([0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?)$ ]]; then
+            echo "ERROR: Tag '${TAG_NAME}' does not match v<semver>." >&2
+            exit 1
+          fi
+          VERSION="${BASH_REMATCH[1]}"
+          echo "Validated tag ${TAG_NAME} -> version ${VERSION}"
+
+          python3 - "${VERSION}" <<'PY'
+          import re
+          import sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          version = sys.argv[1]
+
+          cmake_text = Path("CMakeLists.txt").read_text(encoding="utf-8")
+          cmake_match = re.search(
+              r"project\s*\(\s*QLogg\b.*?VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)",
+              cmake_text,
+              re.DOTALL,
+          )
+          if not cmake_match or cmake_match.group(1) != version:
+              found = cmake_match.group(1) if cmake_match else "<not found>"
+              sys.exit(
+                  f"ERROR: CMakeLists.txt project VERSION is '{found}', expected '{version}'."
+              )
+
+          changelog_text = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          changelog_pattern = re.compile(
+              rf"^## \[{re.escape(version)}\](?:\s+-\s+\d{{4}}-\d{{2}}-\d{{2}})?\s*$",
+              re.MULTILINE,
+          )
+          if not changelog_pattern.search(changelog_text):
+              sys.exit(
+                  f"ERROR: CHANGELOG.md is missing a '## [{version}]' release section."
+              )
+
+          metainfo_path = Path("packaging/linux/io.github.jatkeshave.QLogg.metainfo.xml")
+          tree = ET.parse(metainfo_path)
+          root = tree.getroot()
+          releases = root.findall("./releases/release")
+          matching = [rel for rel in releases if rel.attrib.get("version") == version]
+          if not matching:
+              sys.exit(
+                  f"ERROR: {metainfo_path} is missing <release version=\"{version}\" ...>."
+              )
+          rel_date = matching[0].attrib.get("date", "")
+          if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", rel_date):
+              sys.exit(
+                  f"ERROR: {metainfo_path} release '{version}' has invalid date '{rel_date}'."
+              )
+
+          print(
+              f"OK: CMakeLists.txt, CHANGELOG.md, and {metainfo_path} all contain version {version} (date {rel_date})."
+          )
+          PY
+
+          appstreamcli validate --no-net packaging/linux/io.github.jatkeshave.QLogg.metainfo.xml
+
+          sed 's|@QLOGG_DESKTOP_EXEC@|qlogg %F|' \
+            packaging/linux/io.github.jatkeshave.QLogg.desktop.in \
+            > "$RUNNER_TEMP/io.github.jatkeshave.QLogg.desktop"
+          desktop-file-validate "$RUNNER_TEMP/io.github.jatkeshave.QLogg.desktop"
+
+          # Verify read-only validation made zero tracked-file mutations.
+          if [[ -n "$(git status --porcelain)" ]]; then
+            echo "ERROR: Workspace was mutated during read-only metadata validation!" >&2
+            git status --short >&2
+            exit 1
+          fi
+
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+  build-appimage:
+    name: Build AppImage (${{ matrix.arch }})
+    needs: validate-release-metadata
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Build Ubuntu 22.04 Qt 6.8.3 toolchain image
+        run: |
+          docker build \
+            -f packaging/appimage/Dockerfile.ubuntu2204 \
+            -t qlogg-ubuntu2204:${{ matrix.arch }} \
+            packaging/appimage
+
+      - name: Build and verify AppImage inside Ubuntu 22.04 container
+        env:
+          QLOGG_VERSION: ${{ needs.validate-release-metadata.outputs.version }}
+        run: |
+          mkdir -p "$PWD/dist"
+          docker run --rm \
+            -e QLOGG_VERSION="${QLOGG_VERSION}" \
+            -e OUTPUT_DIR=/workspace/dist \
+            -v "$PWD:/workspace" \
+            -w /workspace \
+            qlogg-ubuntu2204:${{ matrix.arch }} \
+            bash -euo pipefail -c './packaging/appimage/build-appimage.sh'
+
+      - name: Upload AppImage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: appimage-${{ matrix.arch }}
+          path: dist/QLogg-${{ needs.validate-release-metadata.outputs.version }}-${{ matrix.arch }}.AppImage
+          if-no-files-found: error
+
+  build-flatpak:
+    name: Build Flatpak bundle (${{ matrix.arch }})
+    needs: validate-release-metadata
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Flatpak and org.kde.Platform//6.11 + org.kde.Sdk//6.11
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder
+          flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install -y --noninteractive flathub \
+            org.kde.Platform//6.11 \
+            org.kde.Sdk//6.11
+
+      - name: Build Flatpak repository and export single-file bundle
+        env:
+          QLOGG_VERSION: ${{ needs.validate-release-metadata.outputs.version }}
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          flatpak-builder --repo=repo --force-clean build-flatpak \
+            packaging/flatpak/io.github.jatkeshave.QLogg.yml
+          flatpak build-bundle repo \
+            "dist/QLogg-${QLOGG_VERSION}-${TARGET_ARCH}.flatpak" \
+            io.github.jatkeshave.QLogg
+
+      - name: Smoke-test Flatpak diagnostics and two-invocation IPC
+        env:
+          QLOGG_VERSION: ${{ needs.validate-release-metadata.outputs.version }}
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          flatpak install --user -y --noninteractive \
+            "dist/QLogg-${QLOGG_VERSION}-${TARGET_ARCH}.flatpak"
+
+          diag_out="$(QT_QPA_PLATFORM=offscreen flatpak run io.github.jatkeshave.QLogg --diagnostics)"
+          echo "${diag_out}"
+          echo "${diag_out}" | grep -Fq "${QLOGG_VERSION}"
+
+          # Two-invocation Flatpak IPC verification check.
+          runtime_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+          mkdir -p "${runtime_dir}/app/io.github.jatkeshave.QLogg"
+          sock_path="${runtime_dir}/app/io.github.jatkeshave.QLogg/qlogg.sock"
+          rm -f "${sock_path}"
+
+          QT_QPA_PLATFORM=offscreen flatpak run io.github.jatkeshave.QLogg >/tmp/flatpak-ipc-primary.log 2>&1 &
+          primary_pid=$!
+          trap 'kill "${primary_pid}" 2>/dev/null || true; wait "${primary_pid}" 2>/dev/null || true' EXIT
+
+          for _ in $(seq 1 50); do
+            if [[ -S "${sock_path}" ]]; then
+              break
+            fi
+            sleep 0.2
+          done
+
+          if [[ ! -S "${sock_path}" ]]; then
+            echo "ERROR: Primary Flatpak instance did not bind ${sock_path}" >&2
+            cat /tmp/flatpak-ipc-primary.log >&2 || true
+            exit 1
+          fi
+
+          timeout 15 env QT_QPA_PLATFORM=offscreen flatpak run io.github.jatkeshave.QLogg
+          kill "${primary_pid}" 2>/dev/null || true
+          wait "${primary_pid}" 2>/dev/null || true
+          trap - EXIT
+
+      - name: Upload Flatpak bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: flatpak-${{ matrix.arch }}
+          path: dist/QLogg-${{ needs.validate-release-metadata.outputs.version }}-${{ matrix.arch }}.flatpak
+          if-no-files-found: error
+
+  release-benchmark-telemetry:
+    name: Non-gating bench_4gb_log telemetry (shared runner)
+    needs: validate-release-metadata
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Build Ubuntu 22.04 Qt 6.8.3 toolchain image
+        run: |
+          docker build \
+            -f packaging/appimage/Dockerfile.ubuntu2204 \
+            -t qlogg-ubuntu2204:x86_64 \
+            packaging/appimage
+
+      - name: Build bench_4gb_log
+        run: |
+          docker run --rm \
+            -v "$PWD:/workspace" \
+            -w /workspace \
+            qlogg-ubuntu2204:x86_64 \
+            bash -euo pipefail -c '
+              cmake --preset bench-release
+              cmake --build --preset bench-release --target bench_4gb_log
+            '
+
+      - name: Run bench_4gb_log as non-gating release telemetry
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          mkdir -p "$PWD/dist" "$PWD/.cache"
+          docker run --rm \
+            -e QT_QPA_PLATFORM=offscreen \
+            -e XDG_CACHE_HOME=/workspace/.cache \
+            -v "$PWD:/workspace" \
+            -w /workspace \
+            qlogg-ubuntu2204:x86_64 \
+            bash -uo pipefail -c '
+              ./build/bench-release/benchmarks/bench_4gb_log 2>&1 | tee /workspace/dist/bench_4gb_log-telemetry.txt
+              bench_rc=${PIPESTATUS[0]}
+              rm -rf /workspace/.cache/qlogg/bench
+              exit "${bench_rc}"
+            '
+
+      - name: Record telemetry summary
+        if: always()
+        run: |
+          {
+            echo "### Release Benchmark Telemetry (Non-Gating Shared Runner)"
+            echo ""
+            echo '```text'
+            if [[ -f dist/bench_4gb_log-telemetry.txt ]]; then
+              cat dist/bench_4gb_log-telemetry.txt
+            else
+              echo "Benchmark telemetry output unavailable."
+            fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload benchmark telemetry artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-benchmark-telemetry
+          path: dist/bench_4gb_log-telemetry.txt
+          if-no-files-found: warn
+
+  publish-release:
+    name: Publish GitHub Release and SHA256SUMS
+    needs:
+      - validate-release-metadata
+      - build-appimage
+      - build-flatpak
+      - release-benchmark-telemetry
+    if: >-
+      always() &&
+      needs.validate-release-metadata.result == 'success' &&
+      needs.build-appimage.result == 'success' &&
+      needs.build-flatpak.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download release package artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate and verify SHA256SUMS
+        run: |
+          set -euo pipefail
+          rm -f release-assets/bench_4gb_log-telemetry.txt
+          (
+            cd release-assets
+            LC_ALL=C sha256sum QLogg-*.AppImage QLogg-*.flatpak > SHA256SUMS
+            sha256sum -c SHA256SUMS
+            cat SHA256SUMS
+          )
+
+      - name: Extract release notes from CHANGELOG.md (read-only)
+        env:
+          QLOGG_VERSION: ${{ needs.validate-release-metadata.outputs.version }}
+        run: |
+          python3 - "${QLOGG_VERSION}" "$RUNNER_TEMP/release-notes.md" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          version, out_path = sys.argv[1], Path(sys.argv[2])
+          text = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          header_re = re.compile(
+              rf"^## \[{re.escape(version)}\].*$",
+              re.MULTILINE,
+          )
+          match = header_re.search(text)
+          if not match:
+              sys.exit(f"ERROR: Could not find CHANGELOG.md section for {version}")
+          start = match.end()
+          next_header = re.search(r"^## \[", text[start:], re.MULTILINE)
+          body = text[start : start + next_header.start()] if next_header else text[start:]
+          notes = body.strip() or f"QLogg {version} release."
+          out_path.write_text(notes + "\n", encoding="utf-8")
+          PY
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+          QLOGG_VERSION: ${{ needs.validate-release-metadata.outputs.version }}
+        run: |
+          set -euo pipefail
+          gh release create "${TAG_NAME}" \
+            --verify-tag \
+            --title "QLogg ${QLOGG_VERSION}" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" \
+            release-assets/QLogg-*.AppImage \
+            release-assets/QLogg-*.flatpak \
+            release-assets/SHA256SUMS

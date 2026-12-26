@@ -1,0 +1,174 @@
+# SPDX-FileCopyrightText: 2026 Keshav Jat
+# SPDX-License-Identifier: Apache-2.0
+
+id: io.github.jatkeshave.QLogg
+runtime: org.kde.Platform
+runtime-version: '6.11'
+sdk: org.kde.Sdk
+command: qlogg
+
+# Portal-only sandbox permissions:
+# - No --filesystem=host (uses xdg-desktop-portal FileDialog & FolderDialog escalation)
+# - No --share=network (offline-only read-only log viewer; local-socket IPC uses
+#   $XDG_RUNTIME_DIR/app/io.github.jatkeshave.QLogg/qlogg.sock)
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /lib/cmake
+  - /share/pkgconfig
+  - '*.a'
+  - '*.la'
+
+modules:
+  # Build-time-only code generator required by Vectorscan 5.4.11 (GPL-2.0-only,
+  # stripped from runtime payload via cleanup: ["*"]).
+  - name: ragel
+    buildsystem: autotools
+    build-options:
+      cflags: -Wno-error=implicit-function-declaration -Wno-error=incompatible-pointer-types
+      cxxflags: -std=c++14 -Wno-error=register
+    cleanup:
+      - '*'
+    sources:
+      - type: archive
+        url: https://www.colm.net/files/ragel/ragel-6.10.tar.gz
+        sha256: 5f156edb65d20b856d638dd9ee2dfb43285914d9aa2b6ec779dac0270cd56c3f
+        x-checker-data:
+          type: html
+          url: https://www.colm.net/open-source/ragel/
+          version-pattern: ragel-(6\.[0-9]+(?:\.[0-9]+)?)\.tar\.gz
+          url-template: https://www.colm.net/files/ragel/ragel-$version.tar.gz
+
+  # Build-time-only Boost headers required by Vectorscan 5.4.11 (BSL-1.0,
+  # stripped from runtime payload via cleanup: ["*"]).
+  - name: boost
+    buildsystem: simple
+    build-commands:
+      - install -d /app/include
+      - cp -a boost /app/include/boost
+    cleanup:
+      - '*'
+    sources:
+      - type: archive
+        url: https://archives.boost.io/release/1.86.0/source/boost_1_86_0.tar.gz
+        sha256: 2575e74ffc3ef1cd0babac2c1ee8bdb5782a0ee672b1912da40e5b4b591ca01f
+        x-checker-data:
+          type: json
+          url: https://api.github.com/repos/boostorg/boost/releases/latest
+          version-query: .tag_name | sub("^boost-"; "")
+          url-query: >-
+            (.tag_name | sub("^boost-"; "")) as $v |
+            "https://archives.boost.io/release/" + $v + "/source/boost_" + ($v | gsub("\\."; "_")) + ".tar.gz"
+
+  # Vectorscan 5.4.11 static SIMD regex engine (BSD-3-Clause).
+  # Uses Unix Makefiles ("cmake", NOT "cmake-ninja") because FAT_RUNTIME=ON
+  # relies on CMake's RULE_LAUNCH_COMPILE property, and removes tools/ prior to
+  # configure to bypass Vectorscan's cmake/sqlite3.cmake:24 bug.
+  - name: vectorscan
+    buildsystem: cmake
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+      - -DBOOST_ROOT=/app
+      - -DBUILD_STATIC_LIBS=ON
+      - -DBUILD_SHARED_LIBS=OFF
+      - -DBUILD_EXAMPLES=OFF
+      - -DBUILD_BENCHMARKS=OFF
+      - -DBUILD_UNIT=OFF
+    build-options:
+      arch:
+        x86_64:
+          config-opts:
+            - -DFAT_RUNTIME=ON
+            - -DBUILD_AVX2=ON
+        aarch64:
+          config-opts:
+            - -DFAT_RUNTIME=OFF
+    sources:
+      - type: archive
+        url: https://github.com/VectorCamp/vectorscan/archive/refs/tags/vectorscan/5.4.11.tar.gz
+        sha256: 905f76ad1fa9e4ae0eb28232cac98afdb96c479666202c5a4c27871fb30a2711
+        x-checker-data:
+          type: json
+          url: https://api.github.com/repos/VectorCamp/vectorscan/releases/latest
+          version-query: .tag_name | sub("^vectorscan/"; "")
+          url-query: '"https://github.com/VectorCamp/vectorscan/archive/refs/tags/" + .tag_name + ".tar.gz"'
+      - type: shell
+        commands:
+          - rm -rf tools
+
+  # CRoaring v4.2.1 static Roaring Bitmap library (Apache-2.0 OR MIT).
+  - name: croaring
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+      - -DENABLE_ROARING_TESTS=OFF
+      - -DBUILD_SHARED_LIBS=OFF
+      - -DROARING_USE_CPM=OFF
+    sources:
+      - type: archive
+        url: https://github.com/RoaringBitmap/CRoaring/archive/refs/tags/v4.2.1.tar.gz
+        sha256: 3514728e9eb8c90dbc00a9e337302eb458c65be2f9501a3e882d051599c4a74c
+        x-checker-data:
+          type: json
+          url: https://api.github.com/repos/RoaringBitmap/CRoaring/releases/latest
+          version-query: .tag_name | sub("^v"; "")
+          url-query: '"https://github.com/RoaringBitmap/CRoaring/archive/refs/tags/" + .tag_name + ".tar.gz"'
+
+  # uchardet v0.0.8 character-encoding detector kept dynamically linked
+  # (LGPL-2.1-or-later compliance).
+  - name: uchardet
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+      - -DBUILD_SHARED_LIBS=ON
+      - -DBUILD_BINARY=OFF
+    sources:
+      - type: archive
+        url: https://www.freedesktop.org/software/uchardet/releases/uchardet-0.0.8.tar.xz
+        sha256: e97a60cfc00a1c147a674b097bb1422abd9fa78a2d9ce3f3fdcc2e78a34ac5f0
+        x-checker-data:
+          type: html
+          url: https://www.freedesktop.org/software/uchardet/releases/
+          version-pattern: uchardet-([0-9]+\.[0-9]+\.[0-9]+)\.tar\.xz
+          url-template: https://www.freedesktop.org/software/uchardet/releases/uchardet-$version.tar.xz
+
+  # QLogg application (Apache-2.0).
+  # Uses type: dir for PR CI and tag-release builds; replace with a pinned
+  # type: git commit when submitting to Flathub.
+  - name: qlogg
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DQLOGG_FLATPAK_BUILD=ON
+      - -DQLOGG_ENABLE_VECTORSCAN=ON
+      - -DQLOGG_BUILD_TESTS=OFF
+      - -DQLOGG_BUILD_BENCHMARKS=OFF
+      - -DQLOGG_WARNINGS_AS_ERRORS=ON
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - .git
+          - .cache
+          - .agents
+          - .flatpak-builder
+          - build
+          - build-flatpak
+          - repo
+          - AppDir
+          - coverage
+          - '*.AppImage'
+          - '*.flatpak'
