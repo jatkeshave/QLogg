@@ -134,7 +134,9 @@ runs:
         ARCH: ${{ inputs.arch }}
       run: |
         set -euo pipefail
-        docker build \
+        docker buildx build \
+          --builder default \
+          --load \
           --build-arg BASE_IMAGE=qlogg-ubuntu2204:x86_64 \
           -t "qlogg-${DISTRO}:${ARCH}" \
           -f "${DOCKERFILE}" \
