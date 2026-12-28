@@ -37,8 +37,8 @@ modules:
       - '*'
     sources:
       - type: archive
-        url: https://www.colm.net/files/ragel/ragel-6.10.tar.gz
-        sha256: 5f156edb65d20b856d638dd9ee2dfb43285914d9aa2b6ec779dac0270cd56c3f
+        url: https://www.colm.net/files/ragel/ragel-6.11.tar.gz
+        sha256: 47653e376554adbb617d2f1da15394b6a163264e2410c2bff3581347a14890e3
         x-checker-data:
           type: html
           url: https://www.colm.net/open-source/ragel/
@@ -56,15 +56,16 @@ modules:
       - '*'
     sources:
       - type: archive
-        url: https://archives.boost.io/release/1.86.0/source/boost_1_86_0.tar.gz
-        sha256: 2575e74ffc3ef1cd0babac2c1ee8bdb5782a0ee672b1912da40e5b4b591ca01f
+        url: https://archives.boost.io/release/1.93.0/source/boost_1_93_0.tar.gz
+        sha256: 63439228b95bae035ca1c61c3e30fce9d85ffd1adb3ccb759ef99f017b9aa9c2
         x-checker-data:
           type: json
           url: https://api.github.com/repos/boostorg/boost/releases/latest
           version-query: .tag_name | sub("^boost-"; "")
           url-query: >-
             (.tag_name | sub("^boost-"; "")) as $v |
-            "https://archives.boost.io/release/" + $v + "/source/boost_" + ($v | gsub("\\."; "_")) + ".tar.gz"
+            "https://archives.boost.io/release/" + $v + "/source/boost_" + ($v | gsub("\\.";
+            "_")) + ".tar.gz"
 
   # Vectorscan 5.4.11 static SIMD regex engine (BSD-3-Clause).
   # Uses Unix Makefiles ("cmake", NOT "cmake-ninja") because FAT_RUNTIME=ON
@@ -94,13 +95,14 @@ modules:
             - -DFAT_RUNTIME=OFF
     sources:
       - type: archive
-        url: https://github.com/VectorCamp/vectorscan/archive/refs/tags/vectorscan/5.4.11.tar.gz
-        sha256: 905f76ad1fa9e4ae0eb28232cac98afdb96c479666202c5a4c27871fb30a2711
+        url: https://github.com/VectorCamp/vectorscan/archive/refs/tags/vectorscan/5.4.14.tar.gz
+        sha256: 8a035e5a7e769f3793d50645a17042bcd601a2f9835b32c535eae7b1a9b9f0e0
         x-checker-data:
           type: json
           url: https://api.github.com/repos/VectorCamp/vectorscan/releases/latest
           version-query: .tag_name | sub("^vectorscan/"; "")
-          url-query: '"https://github.com/VectorCamp/vectorscan/archive/refs/tags/" + .tag_name + ".tar.gz"'
+          url-query: '"https://github.com/VectorCamp/vectorscan/archive/refs/tags/"
+            + .tag_name + ".tar.gz"'
       - type: shell
         commands:
           - rm -rf tools
@@ -118,13 +120,14 @@ modules:
       - -DROARING_USE_CPM=OFF
     sources:
       - type: archive
-        url: https://github.com/RoaringBitmap/CRoaring/archive/refs/tags/v4.2.1.tar.gz
-        sha256: 3514728e9eb8c90dbc00a9e337302eb458c65be2f9501a3e882d051599c4a74c
+        url: https://github.com/RoaringBitmap/CRoaring/archive/refs/tags/v5.8.2.tar.gz
+        sha256: b49342d1d16f439bd2309a9b18263bacbb812db74c587a80378971d74aaa3330
         x-checker-data:
           type: json
           url: https://api.github.com/repos/RoaringBitmap/CRoaring/releases/latest
           version-query: .tag_name | sub("^v"; "")
-          url-query: '"https://github.com/RoaringBitmap/CRoaring/archive/refs/tags/" + .tag_name + ".tar.gz"'
+          url-query: '"https://github.com/RoaringBitmap/CRoaring/archive/refs/tags/"
+            + .tag_name + ".tar.gz"'
 
   # uchardet v0.0.8 character-encoding detector kept dynamically linked
   # (LGPL-2.1-or-later compliance).
